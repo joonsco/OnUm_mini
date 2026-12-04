@@ -33,6 +33,7 @@ final class Player {
         }
     }
 
+    // 외부 파일은 앱 보관함으로 복사하고, 재생 가능한 음원만 목록에 등록한다.
     func add(_ sources: [URL]) async {
         guard !importing else { return }
         importing = true
@@ -73,6 +74,7 @@ final class Player {
         if !failures.isEmpty { error = "Could not import:\n" + failures.joined(separator: "\n") }
     }
 
+    // 파일 제공자가 원격 파일을 내려받는 동안 읽기 접근을 조정한다.
     nonisolated private static func copyCoordinated(from source: URL, to destination: URL) throws {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
@@ -85,6 +87,7 @@ final class Player {
         if let copyError { throw copyError }
     }
 
+    // 재생 항목을 바꾸고, 커버와 파형은 해당 곡이 계속 선택된 경우에만 반영한다.
     func select(_ track: Track) {
         if let completion { NotificationCenter.default.removeObserver(completion) }
         let url = folder.appending(path: track.filename)
@@ -125,6 +128,7 @@ final class Player {
         }
     }
 
+    // 곡 전체에 고르게 배치한 구간에서 음량 피크를 샘플링한다.
     nonisolated private static func audioPeaks(at url: URL) -> [Double] {
         guard let file = try? AVAudioFile(forReading: url), file.length > 0,
               let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024) else { return [] }
@@ -184,6 +188,7 @@ final class Player {
         select(tracks[index + offset])
     }
 
+    // 재생 위치를 음원의 시작과 끝 사이로 제한한다.
     func seek(_ seconds: Double) {
         guard duration > 0, seconds.isFinite else { return }
         audio.seek(to: CMTime(seconds: min(max(0, seconds), duration), preferredTimescale: 600))

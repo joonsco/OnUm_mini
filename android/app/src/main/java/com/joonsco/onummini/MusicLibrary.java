@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 final class MusicLibrary {
+    static final String SAMPLE_ID = "onum-test-tone";
     record Track(String id, String filename, String title, String artist, String album, String format) {
         boolean matches(String query) {
             String key = query.trim().toLowerCase(Locale.ROOT);
@@ -51,6 +52,7 @@ final class MusicLibrary {
 
     File file(Track track) { return new File(folder, track.filename()); }
 
+    // 시스템 파일 선택기에서 받은 URI를 열고 원본 이름을 확인한다.
     synchronized void importUri(Uri uri) throws Exception {
         String name = null;
         try (var cursor = context.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -64,9 +66,9 @@ final class MusicLibrary {
     }
 
     synchronized void importSample() throws Exception {
-        if (tracks.stream().anyMatch(track -> track.id().equals("onum-test-tone"))) return;
+        if (tracks.stream().anyMatch(track -> track.id().equals(SAMPLE_ID))) return;
         try (InputStream input = context.getResources().openRawResource(R.raw.onum_test_tone)) {
-            importAudio(input, "OnUm Test Tone.wav", "onum-test-tone");
+            importAudio(input, "OnUm Test Tone.wav", SAMPLE_ID);
         }
     }
 
@@ -74,6 +76,7 @@ final class MusicLibrary {
         importAudio(input, name, UUID.randomUUID().toString());
     }
 
+    // 음원을 앱 내부에 복사하고 검사한 뒤 목록을 저장한다. 실패하면 복사본을 지운다.
     private void importAudio(InputStream input, String name, String id) throws Exception {
         int separator = name.lastIndexOf('.');
         String extension = separator >= 0 ? name.substring(separator + 1) : "";
@@ -115,6 +118,7 @@ final class MusicLibrary {
         return value == null || value.trim().isEmpty() ? fallback : value;
     }
 
+    // 임시 파일을 먼저 쓴 뒤 목록을 한 번에 교체해 불완전한 저장을 방지한다.
     private void writeIndex(List<Track> updated) throws Exception {
         JSONArray entries = new JSONArray();
         for (Track track : updated) {

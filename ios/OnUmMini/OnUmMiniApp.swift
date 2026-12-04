@@ -128,6 +128,7 @@ private struct LibraryView: View {
             .background(surface, in: RoundedRectangle(cornerRadius: 10))
     }
 
+    // 홈에는 최근 재생 최대 네 곡과 보관함 분류를 보여준다.
     private var homeContents: some View {
         let recent = player.recent.prefix(4).compactMap { id in player.tracks.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 13) {
@@ -213,6 +214,7 @@ private struct LibraryView: View {
         }
     }
 
+    // 미니 플레이어는 하단 탭 위에 고정하고 전체 재생 화면으로 연결한다.
     private var bottomDock: some View {
         VStack(spacing: 5) {
             if let track = player.current {
@@ -332,6 +334,7 @@ private struct NowPlayingView: View {
         }.background(appBackground.ignoresSafeArea())
     }
 
+    // 실제 음원 피크를 막대로 표시하고 재생된 구간에 포인트 색을 적용한다.
     private func waveform(progress: Double) -> some View {
         HStack(alignment: .bottom, spacing: 2) {
             ForEach(Array(player.waveform.enumerated()), id: \.offset) { index, peak in

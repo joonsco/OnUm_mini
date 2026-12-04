@@ -133,6 +133,7 @@ public final class MainActivity extends Activity {
         importTracks(uris, false);
     }
 
+    // 파일 복사와 메타데이터 읽기는 작업 스레드에서 수행한다.
     private void importTracks(List<Uri> uris, boolean sample) {
         if (library == null || importing || (!sample && uris.isEmpty())) return;
         importing = true;
@@ -154,12 +155,21 @@ public final class MainActivity extends Activity {
                 tracks = imported;
                 importing = false;
                 if (!failures.isEmpty()) tell("Could not import: " + String.join(", ", failures));
-                if (sample && current == null && !tracks.isEmpty()) play(tracks.get(0));
-                else render();
+                if (sample) {
+                    // 이전에 가져온 곡이 있어도 테스트 음원을 직접 선택한다.
+                    for (MusicLibrary.Track track : tracks) {
+                        if (track.id().equals(MusicLibrary.SAMPLE_ID)) {
+                            play(track);
+                            return;
+                        }
+                    }
+                }
+                render();
             });
         });
     }
 
+    // 보관함 순서로 재생 목록을 구성하고 선택한 곡부터 시작한다.
     private void play(MusicLibrary.Track track) {
         if (library == null) return;
         List<MediaItem> items = new ArrayList<>();
@@ -190,7 +200,7 @@ public final class MainActivity extends Activity {
                     decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length, size);
                 }
             } catch (Exception ignored) {
-                // The vinyl cover is shown when artwork is unavailable.
+                // 커버를 읽을 수 없으면 바이닐 그래픽을 표시한다.
             } finally {
                 try { reader.release(); } catch (Exception ignored) { }
             }
@@ -302,6 +312,7 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // 최근 재생 카드를 두 열로 배치하고 보관함 분류를 아래에 표시한다.
     private void showHome(LinearLayout content) {
         if (!recent.isEmpty()) {
             heading(content, "Recently Played");
@@ -380,6 +391,7 @@ public final class MainActivity extends Activity {
         add(content, line, 54, 0);
     }
 
+    // 미니 플레이어와 하단 탭은 화면을 전환해도 같은 위치에 둔다.
     private void showDock() {
         if (current != null) {
             LinearLayout bar = row();
@@ -494,6 +506,7 @@ public final class MainActivity extends Activity {
         player.play();
     }
 
+    // 재생 엔진 상태와 버튼, 재생 시간을 맞춘다. 슬라이더를 끄는 동안은 위치를 덮어쓰지 않는다.
     private void syncPlayback() {
         for (TextView button : new TextView[]{miniButton, playbackButton}) {
             if (button == null) continue;
