@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import MediaPlayer
 import Observation
 import UIKit
@@ -23,6 +24,8 @@ final class Player {
     @ObservationIgnored private var positionObserver: Any?
     @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var remoteCommands: [(MPRemoteCommand, Any)] = []
+    @ObservationIgnored private let thumbnails = NSCache<NSUUID, UIImage>()
+    @ObservationIgnored private var missingThumbnails: Set<UUID> = []
     private var playRequested = false
     private var activated = false
     private var libraryAvailable = false
@@ -61,6 +64,33 @@ final class Player {
            let last = tracks.first(where: { $0.id.uuidString == id }) {
             select(last, autoplay: false, startAt: saved.double(forKey: "onum.position"))
         }
+    }
+
+    // 최근 재생 타일에는 원본 대신 다운샘플링한 실제 앨범 커버를 캐시한다.
+    func thumbnail(for track: Track) async -> UIImage? {
+        let key = track.id as NSUUID
+        if let image = thumbnails.object(forKey: key) { return image }
+        if missingThumbnails.contains(track.id) { return nil }
+        thumbnails.countLimit = 32
+        let asset = AVURLAsset(url: folder.appending(path: track.filename))
+        guard let metadata = try? await asset.load(.commonMetadata) else { return nil }
+        guard let artwork = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first else {
+            missingThumbnails.insert(track.id)
+            return nil
+        }
+        guard let data = try? await artwork.load(.dataValue), !Task.isCancelled else { return nil }
+        let thumbnail = await Task.detached(priority: .utility) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil as UIImage? }
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 420
+            ] as CFDictionary
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
+        }.value
+        if let thumbnail { thumbnails.setObject(thumbnail, forKey: key) }
+        else { missingThumbnails.insert(track.id) }
+        return thumbnail
     }
 
     // 외부 파일은 앱 보관함으로 복사하고, 재생 가능한 음원만 목록에 등록한다.

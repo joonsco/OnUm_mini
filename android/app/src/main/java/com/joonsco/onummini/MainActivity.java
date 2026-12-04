@@ -18,6 +18,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
+import android.util.LruCache;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -36,7 +38,11 @@ import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
 import org.json.JSONArray;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,7 +59,16 @@ public final class MainActivity extends Activity {
     private Future<?> waveformJob;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<MusicLibrary.Track> recent = new ArrayList<>();
-    private final int[] palette = {0xffa36e45, 0xff395061, 0xff514e49, 0xff784438};
+    private static final int[] DISC_COLORS = {
+        0xffa36e45, 0xff395061, 0xff514e49, 0xff784438, 0xff386959, 0xff6b5282,
+        0xff75693b, 0xff85475c, 0xff455e7d, 0xff57663b, 0xff476e78, 0xff855947
+    };
+    private final LruCache<String, Bitmap> coverCache = new LruCache<>(8 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap image) { return image.getAllocationByteCount(); }
+    };
+    private final Set<String> missingCovers = new HashSet<>();
+    private final Map<String, List<WeakReference<Cover>>> pendingCovers = new HashMap<>();
+    private int coverColumns = 3;
 
     private MediaController player;
     private ListenableFuture<MediaController> controllerFuture;
@@ -78,6 +93,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        int savedColumns = getPreferences(MODE_PRIVATE).getInt("coverColumns", 3);
+        if (savedColumns >= 2 && savedColumns <= 4) coverColumns = savedColumns;
         SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
         controllerFuture = new MediaController.Builder(this, token).buildAsync();
         controllerFuture.addListener(() -> {
@@ -246,32 +263,70 @@ public final class MainActivity extends Activity {
     private void loadArt(MusicLibrary.Track track) {
         if (library == null) return;
         io.execute(() -> {
-            Bitmap decoded = null;
-            MediaMetadataRetriever reader = new MediaMetadataRetriever();
-            try {
-                reader.setDataSource(library.file(track).getAbsolutePath());
-                byte[] raw = reader.getEmbeddedPicture();
-                if (raw != null) {
-                    BitmapFactory.Options size = new BitmapFactory.Options();
-                    size.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(raw, 0, raw.length, size);
-                    size.inSampleSize = Math.max(1, Math.max(size.outWidth, size.outHeight) / 800);
-                    size.inJustDecodeBounds = false;
-                    decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length, size);
-                }
-            } catch (Exception ignored) {
-                // 커버를 읽을 수 없으면 바이닐 그래픽을 표시한다.
-            } finally {
-                try { reader.release(); } catch (Exception ignored) { }
-            }
-            Bitmap result = decoded;
+            Bitmap image = readArt(track, 800);
             runOnUiThread(() -> {
-                if (!isDestroyed() && current == track && result != null) {
-                    artwork = result;
+                if (!isDestroyed() && current == track && image != null) {
+                    artwork = image;
                     render();
                 }
             });
         });
+    }
+
+    // 실제 앨범 커버가 있으면 타일 크기에 맞춰 읽고, 같은 앨범 커버 읽기 요청을 합친다.
+    private void loadRecentArt(MusicLibrary.Track track, Cover tile) {
+        if (library == null || missingCovers.contains(track.id())) return;
+        Bitmap cached = coverCache.get(track.id());
+        if (cached != null) { tile.showImage(cached); return; }
+        List<WeakReference<Cover>> existing = pendingCovers.get(track.id());
+        if (existing != null) {
+            existing.add(new WeakReference<>(tile));
+            return;
+        }
+        List<WeakReference<Cover>> waiting = new ArrayList<>();
+        waiting.add(new WeakReference<>(tile));
+        pendingCovers.put(track.id(), waiting);
+        io.execute(() -> {
+            Bitmap image = readArt(track, 420);
+            runOnUiThread(() -> {
+                pendingCovers.remove(track.id());
+                if (isDestroyed()) return;
+                if (image == null) { missingCovers.add(track.id()); return; }
+                coverCache.put(track.id(), image);
+                for (WeakReference<Cover> reference : waiting) {
+                    Cover cover = reference.get();
+                    if (cover != null) cover.showImage(image);
+                }
+            });
+        });
+    }
+
+    private Bitmap readArt(MusicLibrary.Track track, int maxSize) {
+        MediaMetadataRetriever reader = new MediaMetadataRetriever();
+        try {
+            reader.setDataSource(library.file(track).getAbsolutePath());
+            byte[] raw = reader.getEmbeddedPicture();
+            if (raw == null) return null;
+            BitmapFactory.Options size = new BitmapFactory.Options();
+            size.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(raw, 0, raw.length, size);
+            size.inSampleSize = 1;
+            while (Math.max(size.outWidth, size.outHeight) / size.inSampleSize > maxSize * 2) {
+                size.inSampleSize *= 2;
+            }
+            size.inJustDecodeBounds = false;
+            return BitmapFactory.decodeByteArray(raw, 0, raw.length, size);
+        } catch (Exception ignored) {
+            // 포함된 이미지가 없거나 열 수 없을 때는 바이닐을 사용한다.
+            return null;
+        } finally {
+            try { reader.release(); } catch (Exception ignored) { }
+        }
+    }
+
+    private int discColor(MusicLibrary.Track track) {
+        // 저장된 곡 ID가 같으면 홈 순서나 그리드가 바뀌어도 같은 색을 쓴다.
+        return DISC_COLORS[Math.floorMod(track.id().hashCode(), DISC_COLORS.length)];
     }
 
     private void render() {
@@ -375,25 +430,58 @@ public final class MainActivity extends Activity {
 
     // 최근 재생 카드를 두 열로 배치하고 보관함 분류를 아래에 표시한다.
     private void showHome(LinearLayout content) {
-        if (!recent.isEmpty()) {
-            heading(content, "Recently Played");
-            int count = Math.min(4, recent.size());
-            for (int first = 0; first < count; first += 2) {
-                LinearLayout cards = row();
-                int width = (getResources().getDisplayMetrics().widthPixels - dp(42)) / 2;
-                for (int i = first; i < Math.min(first + 2, count); i++) {
-                    MusicLibrary.Track track = recent.get(i);
-                    LinearLayout card = column();
-                    card.setPadding(dp(3), 0, dp(3), 0);
-                    card.addView(new Cover(track == current ? artwork : null, palette[i], null),
-                            new LinearLayout.LayoutParams(-1, width));
-                    add(card, label(track.title(), 15, Color.WHITE), -2, 6);
-                    card.setOnClickListener(view -> play(track));
-                    cards.addView(card, new LinearLayout.LayoutParams(0, -2, 1));
-                }
-                if (cards.getChildCount() == 1) cards.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-                add(content, cards, -2, 10);
+        LinearLayout gridHeader = row();
+        TextView recentHeading = label("Recently Played", 23, Color.WHITE);
+        recentHeading.setTypeface(null, Typeface.BOLD);
+        if (android.os.Build.VERSION.SDK_INT >= 28) recentHeading.setAccessibilityHeading(true);
+        gridHeader.addView(recentHeading, new LinearLayout.LayoutParams(0, -2, 1));
+        String gridName = gridName(coverColumns);
+        TextView gridPicker = action(gridName + " ▾", "Cover grid, " + gridName, () -> {});
+        gridPicker.setTextSize(15);
+        gridPicker.setPadding(dp(10), 0, dp(6), 0);
+        gridPicker.setOnClickListener(view -> {
+            PopupMenu menu = new PopupMenu(this, view);
+            for (int columns = 2; columns <= 4; columns++) {
+                menu.getMenu().add(1, columns, columns, gridName(columns)).setChecked(columns == coverColumns);
             }
+            menu.getMenu().setGroupCheckable(1, true, true);
+            menu.setOnMenuItemClickListener(item -> {
+                coverColumns = item.getItemId();
+                getPreferences(MODE_PRIVATE).edit().putInt("coverColumns", coverColumns).apply();
+                renderResults();
+                return true;
+            });
+            menu.show();
+        });
+        gridHeader.addView(gridPicker, new LinearLayout.LayoutParams(-2, dp(44)));
+        add(content, gridHeader, -2, 9);
+
+        // 선택한 열 수만큼 한 행을 채우고, 마지막 행의 빈 칸은 여백으로 남긴다.
+        int count = Math.min(coverColumns * coverColumns, recent.size());
+        for (int first = 0; first < count; first += coverColumns) {
+            LinearLayout cards = row();
+            cards.setGravity(Gravity.TOP);
+            for (int column = 0; column < coverColumns; column++) {
+                int index = first + column;
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+                if (column > 0) cell.leftMargin = dp(8);
+                if (index >= count) {
+                    cards.addView(new View(this), cell);
+                    continue;
+                }
+                MusicLibrary.Track track = recent.get(index);
+                LinearLayout card = column();
+                Cover cover = new Cover(track == current ? artwork : null, discColor(track), null);
+                card.addView(cover, new LinearLayout.LayoutParams(-1, -2));
+                loadRecentArt(track, cover);
+                TextView title = label(track.title(), 13, Color.WHITE);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                add(card, title, -2, 5);
+                card.setOnClickListener(view -> play(track));
+                cards.addView(card, cell);
+            }
+            add(content, cards, -2, 8);
         }
         heading(content, "Library");
         String[] sections = {"Songs", "Albums", "Artists", "Playlists"};
@@ -414,6 +502,8 @@ public final class MainActivity extends Activity {
         }
         if (tracks.isEmpty() || recent.isEmpty()) add(content, action("+  Add music", "Add music", this::pickAudio), 46, 8);
     }
+
+    private String gridName(int columns) { return columns + " × " + columns; }
 
     private void showLibrary(LinearLayout content) {
         LinearLayout choices = row();
@@ -459,7 +549,7 @@ public final class MainActivity extends Activity {
             bar.setPadding(dp(8), 0, dp(5), 0);
             bar.setBackground(box(DOCK, 10));
             LinearLayout summary = row();
-            summary.addView(new Cover(artwork, palette[0], null), square(36));
+            summary.addView(new Cover(artwork, discColor(current), null), square(36));
             LinearLayout details = column();
             details.setPadding(dp(8), 0, 0, 0);
             details.addView(label(current.title(), 15, Color.WHITE));
@@ -504,7 +594,7 @@ public final class MainActivity extends Activity {
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(new View(this), square(44));
         content.addView(header);
-        content.addView(new Cover(artwork, palette[0], current.title()), new LinearLayout.LayoutParams(-1, artworkSize));
+        content.addView(new Cover(artwork, discColor(current), current.title()), new LinearLayout.LayoutParams(-1, artworkSize));
         heading(content, current.title());
         String credits = String.join(" · ", current.artist(), current.album()).replaceAll("^ · | · $", "");
         if (!credits.isEmpty()) add(content, label(credits, 15, MUTED), -2, 4);
@@ -700,9 +790,14 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private int blendWithWhite(int color) {
+        return Color.rgb((Color.red(color) * 3 + 255) / 4,
+                (Color.green(color) * 3 + 255) / 4, (Color.blue(color) * 3 + 255) / 4);
+    }
+
     private final class Cover extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Bitmap image;
+        private Bitmap image;
         private final int color;
         private final String title;
 
@@ -718,6 +813,18 @@ public final class MainActivity extends Activity {
             }
         }
 
+        void showImage(Bitmap bitmap) {
+            image = bitmap;
+            invalidate();
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            super.onMeasure(widthSpec, heightSpec);
+            if (MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY) {
+                setMeasuredDimension(getMeasuredWidth(), resolveSize(getMeasuredWidth(), heightSpec));
+            }
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight(), side = Math.min(w, h);
             if (image != null) {
@@ -730,7 +837,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (title != null) {
-                paint.setShader(new android.graphics.LinearGradient(0, 0, w, h, 0xffcc9d66, 0xff38261d, android.graphics.Shader.TileMode.CLAMP));
+                paint.setShader(new android.graphics.LinearGradient(0, 0, w, h, color, 0xff1c1c1c, android.graphics.Shader.TileMode.CLAMP));
                 canvas.drawRect(0, 0, w, h, paint);
                 paint.setShader(null);
             }
@@ -742,7 +849,7 @@ public final class MainActivity extends Activity {
             paint.setColor(0xff505050);
             for (int i = 0; i < 9; i++) canvas.drawCircle(x, y, side * (0.13f + i * 0.025f), paint);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(title == null ? color : 0xffe9ac70);
+            paint.setColor(title == null ? color : blendWithWhite(color));
             canvas.drawCircle(x, y, side * 0.10f, paint);
             paint.setColor(0xff1b1b1b);
             canvas.drawCircle(x, y, side * 0.015f, paint);
@@ -752,7 +859,7 @@ public final class MainActivity extends Activity {
                 float width = paint.measureText(upper);
                 if (width > w * 0.86f) paint.setTextSize(paint.getTextSize() * w * 0.86f / width);
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setColor(0xfff1c8a1);
+                paint.setColor(0xffe6e6e6);
                 canvas.drawText(upper, x, h * 0.90f, paint);
             }
         }

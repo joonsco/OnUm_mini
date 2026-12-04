@@ -38,8 +38,19 @@ private enum LibrarySection: String, CaseIterable {
     }
 }
 
+private enum CoverGrid: Int, CaseIterable {
+    case two = 2, three = 3, four = 4
+
+    var title: String { "\(rawValue) × \(rawValue)" }
+    var capacity: Int { rawValue * rawValue }
+    var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(minimum: 0), spacing: 8), count: rawValue)
+    }
+}
+
 private struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("onum.coverGrid") private var coverGrid: CoverGrid = .three
     @State private var player = Player()
     @State private var query = ""
     @State private var importing = false
@@ -135,20 +146,30 @@ private struct LibraryView: View {
             .background(surface, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    // 홈에는 최근 재생 최대 네 곡과 보관함 분류를 보여준다.
+    // 선택한 열 수를 저장하고 최근 재생을 같은 수의 행까지 보여준다.
     private var homeContents: some View {
-        let recent = player.recent.prefix(4).compactMap { id in player.tracks.first { $0.id == id } }
+        let recent = player.recent.prefix(coverGrid.capacity).compactMap { id in player.tracks.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 13) {
-            if !recent.isEmpty {
+            HStack {
                 Text("Recently Played").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 12) {
-                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, track in
+                Spacer(minLength: 8)
+                Menu {
+                    Picker("Cover grid", selection: $coverGrid) {
+                        ForEach(CoverGrid.allCases, id: \.self) { grid in
+                            Text(grid.title).tag(grid)
+                        }
+                    }
+                } label: {
+                    Label(coverGrid.title, systemImage: "square.grid.2x2")
+                        .font(.subheadline.monospacedDigit()).lineLimit(1)
+                        .padding(.horizontal, 9).frame(minHeight: 44)
+                }.accessibilityLabel("Cover grid").accessibilityValue(coverGrid.title)
+            }
+            if !recent.isEmpty {
+                LazyVGrid(columns: coverGrid.columns, alignment: .leading, spacing: 10) {
+                    ForEach(recent) { track in
                         Button { player.select(track) } label: {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Cover(image: player.current?.id == track.id ? player.artwork : nil,
-                                      palette: index)
-                                Text(track.title).font(.subheadline).lineLimit(1)
-                            }
+                            RecentCover(track: track, player: player)
                         }.buttonStyle(.plain)
                     }
                 }
@@ -229,7 +250,7 @@ private struct LibraryView: View {
                     HStack(spacing: 2) {
                         Button { showingPlayer = true } label: {
                             HStack(spacing: 9) {
-                                Cover(image: player.artwork).frame(width: 36)
+                                Cover(image: player.artwork, trackID: track.id).frame(width: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(track.title).lineLimit(1).font(.subheadline)
                                     Text(track.format).font(.caption).foregroundStyle(.secondary)
@@ -289,7 +310,7 @@ private struct NowPlayingView: View {
                     }
                 }
                 if let track = player.current {
-                    Cover(image: player.artwork, title: track.title)
+                    Cover(image: player.artwork, trackID: track.id, title: track.title)
                     Text(track.title).font(.title.bold())
                     let credits = [track.artist, track.album ?? ""].filter { !$0.isEmpty }
                     if !credits.isEmpty { Text(credits.joined(separator: " · ")).foregroundStyle(.secondary) }
@@ -371,18 +392,46 @@ private struct IconButton: View {
     }
 }
 
+private struct RecentCover: View {
+    let track: Track
+    let player: Player
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Cover(image: thumbnail ?? (player.current?.id == track.id ? player.artwork : nil), trackID: track.id)
+            Text(track.title).font(.caption).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: track.id) {
+            let image = await player.thumbnail(for: track)
+            if !Task.isCancelled { thumbnail = image }
+        }
+    }
+}
+
 private struct Cover: View {
     let image: UIImage?
-    var palette = 0
+    let trackID: UUID
     var title: String? = nil
 
+    // 곡 ID로 색을 정해 홈·미니 플레이어·전체 재생에서 같은 바이닐을 유지한다.
     private var coverColor: Color {
-        [
+        let colors = [
             Color(red: 0.62, green: 0.41, blue: 0.26),
             Color(red: 0.23, green: 0.32, blue: 0.38),
             Color(red: 0.32, green: 0.31, blue: 0.29),
-            Color(red: 0.47, green: 0.26, blue: 0.20)
-        ][palette % 4]
+            Color(red: 0.47, green: 0.26, blue: 0.20),
+            Color(red: 0.22, green: 0.41, blue: 0.35),
+            Color(red: 0.42, green: 0.32, blue: 0.51),
+            Color(red: 0.46, green: 0.41, blue: 0.23),
+            Color(red: 0.52, green: 0.28, blue: 0.36),
+            Color(red: 0.27, green: 0.37, blue: 0.49),
+            Color(red: 0.34, green: 0.40, blue: 0.23),
+            Color(red: 0.28, green: 0.43, blue: 0.47),
+            Color(red: 0.52, green: 0.35, blue: 0.28)
+        ]
+        return colors[(Int(trackID.uuid.0) * 31 + Int(trackID.uuid.15)) % colors.count]
     }
 
     var body: some View {
@@ -390,8 +439,7 @@ private struct Cover: View {
             if title == nil {
                 coverColor
             } else {
-                LinearGradient(colors: [Color(red: 0.79, green: 0.61, blue: 0.40),
-                                        Color(red: 0.21, green: 0.15, blue: 0.11)],
+                LinearGradient(colors: [coverColor, Color(white: 0.11)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             if let image {
@@ -406,15 +454,16 @@ private struct Cover: View {
                             Circle().strokeBorder(.white.opacity(0.16), lineWidth: max(0.5, size * 0.003))
                                 .frame(width: diameter, height: diameter)
                         }
-                        Circle().fill(title == nil ? coverColor : Color(red: 0.90, green: 0.67, blue: 0.43))
-                            .frame(width: size * 0.22)
+                        Circle().fill(coverColor).overlay {
+                            if title != nil { Circle().fill(.white.opacity(0.28)) }
+                        }.frame(width: size * 0.22)
                         Circle().fill(.black).frame(width: size * 0.033)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(y: title == nil ? 0 : -size * 0.05)
                     if let title {
                         Text(title.uppercased()).font(.system(size: size * 0.048, weight: .semibold))
                             .tracking(size * 0.010).lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(Color(red: 0.91, green: 0.77, blue: 0.62))
+                            .foregroundStyle(Color(white: 0.9))
                             .padding(.horizontal, 12).frame(width: size)
                             .position(x: size / 2, y: size * 0.89)
                     }
