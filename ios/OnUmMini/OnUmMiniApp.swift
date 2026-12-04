@@ -1,0 +1,417 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+private let accent = Color(red: 1, green: 0.56, blue: 0.22)
+private let appBackground = Color(red: 0.105, green: 0.109, blue: 0.119)
+private let surface = Color(red: 0.155, green: 0.159, blue: 0.175)
+private let dockColor = Color(red: 0.184, green: 0.184, blue: 0.2)
+
+@main struct OnUmMiniApp: App {
+    var body: some Scene {
+        WindowGroup { LibraryView().preferredColorScheme(.dark).tint(accent) }
+    }
+}
+
+private enum MusicTab: String, CaseIterable {
+    case home = "Home", library = "Library", lists = "Lists", eq = "EQ"
+
+    var icon: String {
+        switch self {
+        case .home: "house"
+        case .library: "books.vertical"
+        case .lists: "music.note.list"
+        case .eq: "slider.horizontal.3"
+        }
+    }
+}
+
+private enum LibrarySection: String, CaseIterable {
+    case songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists"
+
+    var icon: String {
+        switch self {
+        case .songs: "music.note"
+        case .albums: "opticaldisc"
+        case .artists: "person.2"
+        case .playlists: "music.note.list"
+        }
+    }
+}
+
+private struct LibraryView: View {
+    @State private var player = Player()
+    @State private var query = ""
+    @State private var importing = false
+    @State private var showingPlayer = false
+    @State private var tab: MusicTab = .home
+    @State private var section: LibrarySection = .songs
+
+    private var searchActive: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                header
+                if tab == .home || tab == .library { searchField }
+                if searchActive && (tab == .home || tab == .library) {
+                    trackRows(player.tracks.filter { $0.matches(query) })
+                } else {
+                    switch tab {
+                    case .home: homeContents
+                    case .library: libraryContents
+                    case .lists:
+                        ContentUnavailableView("Playlists", systemImage: "music.note.list",
+                                               description: Text("Playlist editing is not available in this build."))
+                    case .eq:
+                        ContentUnavailableView("Equalizer", systemImage: "slider.horizontal.3",
+                                               description: Text("Audio equalization is not available in this build."))
+                    }
+                }
+            }.padding(.horizontal, 14).padding(.bottom, 14)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(appBackground.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { bottomDock }
+        .overlay(alignment: .top) {
+            if player.importing { ProgressView("Importing audio…").padding().background(.regularMaterial, in: Capsule()) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): Task { await player.add(urls) }
+            case .failure(let issue): player.error = issue.localizedDescription
+            }
+        }
+        .fullScreenCover(isPresented: $showingPlayer) { NowPlayingView(player: player) }
+        .alert("OnUm mini", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
+            Button("OK") { player.error = nil }
+        } message: {
+            Text(player.error ?? "")
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            if tab == .home {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text("OnUm").font(.system(size: 32, weight: .semibold)).foregroundStyle(accent)
+                    Text("mini").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine)
+            } else {
+                Text(tab.rawValue).font(.title.bold())
+            }
+            Spacer()
+            Menu {
+                Button("Add music from Files", systemImage: "folder") { importing = true }
+                #if targetEnvironment(simulator)
+                if let sample = Bundle.main.url(forResource: "OnUm-Test-Tone", withExtension: "wav") {
+                    Button("Add test audio", systemImage: "waveform") { Task { await player.add([sample]) } }
+                }
+                #endif
+            } label: {
+                Image(systemName: "gearshape").font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.white).frame(width: 44, height: 44)
+            }.accessibilityLabel("Music options").disabled(player.importing)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Search music", text: $query).submitLabel(.search)
+            if !query.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly).foregroundStyle(.secondary)
+            }
+        }.padding(.horizontal, 12).frame(minHeight: 46)
+            .background(surface, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var homeContents: some View {
+        let recent = player.recent.prefix(4).compactMap { id in player.tracks.first { $0.id == id } }
+        return VStack(alignment: .leading, spacing: 13) {
+            if !recent.isEmpty {
+                Text("Recently Played").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 12) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, track in
+                        Button { player.select(track) } label: {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Cover(image: player.current?.id == track.id ? player.artwork : nil,
+                                      palette: index)
+                                Text(track.title).font(.subheadline).lineLimit(1)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            Text("Library").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) {
+                ForEach(LibrarySection.allCases, id: \.self) { item in
+                    Button {
+                        section = item
+                        tab = item == .playlists ? .lists : .library
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.icon).foregroundStyle(accent).frame(width: 20)
+                            Text(item.rawValue)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }.frame(minHeight: 40).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            if player.tracks.isEmpty || recent.isEmpty {
+                Button("Add music", systemImage: "plus.circle") { importing = true }
+                    .buttonStyle(.bordered).disabled(player.importing)
+            }
+        }
+    }
+
+    private var libraryContents: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Library", selection: $section) {
+                ForEach([LibrarySection.songs, .albums, .artists], id: \.self) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }.pickerStyle(.segmented)
+            if section == .songs {
+                trackRows(player.tracks)
+            } else {
+                let groups = Dictionary(grouping: player.tracks) { track in
+                    let name = section == .albums ? (track.album ?? "") : track.artist
+                    return name.isEmpty ? (section == .albums ? "Unknown album" : "Unknown artist") : name
+                }
+                ForEach(groups.keys.sorted(), id: \.self) { title in
+                    DisclosureGroup(title) { trackRows(groups[title] ?? []) }.tint(accent)
+                }
+            }
+            if player.tracks.isEmpty {
+                Button("Add music from Files", systemImage: "folder") { importing = true }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func trackRows(_ tracks: [Track]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if tracks.isEmpty && searchActive { ContentUnavailableView.search(text: query) }
+            ForEach(tracks) { track in
+                Button { player.select(track) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: track.id == player.current?.id ? "speaker.wave.2.fill" : "music.note")
+                            .foregroundStyle(accent).frame(width: 23)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title).lineLimit(1)
+                            Text(track.artist.isEmpty ? track.format : track.artist).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }.frame(minHeight: 46).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Divider()
+            }
+        }
+    }
+
+    private var bottomDock: some View {
+        VStack(spacing: 5) {
+            if let track = player.current {
+                TimelineView(.periodic(from: .now, by: 0.3)) { _ in
+                    HStack(spacing: 2) {
+                        Button { showingPlayer = true } label: {
+                            HStack(spacing: 9) {
+                                Cover(image: player.artwork).frame(width: 36)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.title).lineLimit(1).font(.subheadline)
+                                    Text(track.format).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        IconButton(name: player.playing ? "pause.circle" : "play.circle",
+                                   label: player.playing ? "Pause" : "Play", action: player.toggle)
+                        IconButton(name: "forward.end", label: "Next track") { player.advance(1) }
+                            .disabled(!player.canAdvance(1))
+                    }.padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(dockColor, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 14)
+                }
+            }
+            HStack(spacing: 0) {
+                ForEach(MusicTab.allCases, id: \.self) { item in
+                    Button {
+                        query = ""
+                        if item == .library { section = .songs }
+                        tab = item
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: item.icon).font(.system(size: 17))
+                            Text(item.rawValue).font(.caption2)
+                        }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                            .foregroundStyle(tab == item ? accent : .secondary)
+                    }.buttonStyle(.plain).accessibilityAddTraits(tab == item ? .isSelected : [])
+                }
+            }.padding(.horizontal, 5)
+        }.padding(.top, 5).background(appBackground)
+    }
+}
+
+private struct NowPlayingView: View {
+    let player: Player
+    @Environment(\.dismiss) private var dismiss
+    @State private var scrubbing = false
+    @State private var position = 0.0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ZStack {
+                    Text("NOW PLAYING").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    HStack {
+                        IconButton(name: "chevron.down", label: "Close") { dismiss() }
+                        Spacer()
+                        Menu {
+                            if let track = player.current {
+                                ShareLink(item: track.title)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        }.accessibilityLabel("Track options")
+                    }
+                }
+                if let track = player.current {
+                    Cover(image: player.artwork, title: track.title)
+                    Text(track.title).font(.title.bold())
+                    let credits = [track.artist, track.album ?? ""].filter { !$0.isEmpty }
+                    if !credits.isEmpty { Text(credits.joined(separator: " · ")).foregroundStyle(.secondary) }
+                    Text(track.format).foregroundStyle(accent)
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        let elapsed = min(max(0, player.elapsed), player.duration)
+                        VStack(spacing: 7) {
+                            if !player.waveform.isEmpty {
+                                waveform(progress: player.duration > 0 ? elapsed / player.duration : 0)
+                            }
+                            Slider(value: Binding(
+                                get: { scrubbing ? position : elapsed },
+                                set: { position = $0 }
+                            ), in: 0...max(1, player.duration), onEditingChanged: { editing in
+                                if editing { position = elapsed } else { player.seek(position) }
+                                scrubbing = editing
+                            })
+                            .disabled(player.duration <= 0)
+                            .accessibilityLabel("재생 위치")
+                            HStack {
+                                Text(time(scrubbing ? position : elapsed))
+                                Spacer()
+                                Text(time(player.duration))
+                            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            HStack {
+                                IconButton(name: "shuffle", label: player.shuffle ? "Turn shuffle off" : "Turn shuffle on") {
+                                    player.shuffle.toggle()
+                                }.foregroundStyle(player.shuffle ? accent : .secondary)
+                                IconButton(name: "backward.end.fill", label: "이전 곡") { player.advance(-1) }
+                                    .disabled(!player.canAdvance(-1))
+                                Spacer()
+                                Button(action: player.toggle) {
+                                    Image(systemName: player.playing ? "pause.fill" : "play.fill")
+                                        .font(.title2).frame(width: 66, height: 66)
+                                        .foregroundStyle(.black).background(accent, in: Circle())
+                                }.buttonStyle(.plain).accessibilityLabel(player.playing ? "일시정지" : "재생")
+                                Spacer()
+                                IconButton(name: "forward.end.fill", label: "다음 곡") { player.advance(1) }
+                                    .disabled(!player.canAdvance(1))
+                                IconButton(name: "repeat.1", label: player.repeatTrack ? "Turn repeat off" : "Repeat track") {
+                                    player.repeatTrack.toggle()
+                                }.foregroundStyle(player.repeatTrack ? accent : .secondary)
+                            }.padding(.top, 12)
+                        }
+                    }
+                }
+            }.padding(.horizontal, 14).padding(.bottom, 16).frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+        }.background(appBackground.ignoresSafeArea())
+    }
+
+    private func waveform(progress: Double) -> some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(Array(player.waveform.enumerated()), id: \.offset) { index, peak in
+                Capsule()
+                    .fill(Double(index + 1) / Double(player.waveform.count) <= progress ? accent : Color(white: 0.27))
+                    .frame(height: max(4, peak * 45))
+                    .frame(maxWidth: .infinity)
+            }
+        }.frame(height: 47, alignment: .bottom).accessibilityHidden(true)
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let value = Int(seconds)
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+private struct IconButton: View {
+    let name: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: name).frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(label)
+    }
+}
+
+private struct Cover: View {
+    let image: UIImage?
+    var palette = 0
+    var title: String? = nil
+
+    private var coverColor: Color {
+        [
+            Color(red: 0.62, green: 0.41, blue: 0.26),
+            Color(red: 0.23, green: 0.32, blue: 0.38),
+            Color(red: 0.32, green: 0.31, blue: 0.29),
+            Color(red: 0.47, green: 0.26, blue: 0.20)
+        ][palette % 4]
+    }
+
+    var body: some View {
+        ZStack {
+            if title == nil {
+                coverColor
+            } else {
+                LinearGradient(colors: [Color(red: 0.79, green: 0.61, blue: 0.40),
+                                        Color(red: 0.21, green: 0.15, blue: 0.11)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            if let image {
+                Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+            } else {
+                GeometryReader { geometry in
+                    let size = geometry.size.width
+                    ZStack {
+                        Circle().fill(Color(white: 0.07)).frame(width: size * 0.72)
+                        ForEach(1...8, id: \.self) { ring in
+                            let diameter = size * (0.20 + Double(ring) * 0.06)
+                            Circle().strokeBorder(.white.opacity(0.16), lineWidth: max(0.5, size * 0.003))
+                                .frame(width: diameter, height: diameter)
+                        }
+                        Circle().fill(title == nil ? coverColor : Color(red: 0.90, green: 0.67, blue: 0.43))
+                            .frame(width: size * 0.22)
+                        Circle().fill(.black).frame(width: size * 0.033)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(y: title == nil ? 0 : -size * 0.05)
+                    if let title {
+                        Text(title.uppercased()).font(.system(size: size * 0.048, weight: .semibold))
+                            .tracking(size * 0.010).lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(Color(red: 0.91, green: 0.77, blue: 0.62))
+                            .padding(.horizontal, 12).frame(width: size)
+                            .position(x: size / 2, y: size * 0.89)
+                    }
+                }
+            }
+        }.aspectRatio(1, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: title == nil ? 10 : 0))
+            .accessibilityHidden(true)
+    }
+}
