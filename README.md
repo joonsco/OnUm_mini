@@ -1,6 +1,6 @@
 # OnUm mini
 
-iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이어입니다. **현재 버전은 0.1.1**이며 두 플랫폼의 빌드 번호는 **2**입니다.
+iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이어입니다. **현재 버전은 0.1.2**이며 두 플랫폼의 빌드 번호는 **3**입니다.
 
 ## iPhone
 
@@ -20,7 +20,7 @@ iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이
 
 ## 변경 이력과 라이선스
 
-[0.1.1 릴리스 기록과 실제 화면](docs/releases/0.1.1.md)
+[0.1.2 릴리스 기록](docs/releases/0.1.2.md) · [0.1.1 릴리스 기록](docs/releases/0.1.1.md)
 
 - 코드와 빌드 변경은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다. 버전 관리 방식은 [AGENTS.md](AGENTS.md)에 있습니다.
 - 프로젝트 코드는 [MIT 라이선스](LICENSE)를 따릅니다. [iPhone 고지](ios/NOTICE-OnUm.txt)와 [Android 오픈소스 고지](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)를 함께 제공합니다.

@@ -39,6 +39,7 @@ private enum LibrarySection: String, CaseIterable {
 }
 
 private struct LibraryView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var player = Player()
     @State private var query = ""
     @State private var importing = false
@@ -77,13 +78,19 @@ private struct LibraryView: View {
         .overlay(alignment: .top) {
             if player.importing { ProgressView("Importing audio…").padding().background(.regularMaterial, in: Capsule()) }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: [.audio] + ["flac", "wav", "m4a", "alac"].compactMap { UTType(filenameExtension: $0) },
+                      allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): Task { await player.add(urls) }
             case .failure(let issue): player.error = issue.localizedDescription
             }
         }
         .fullScreenCover(isPresented: $showingPlayer) { NowPlayingView(player: player) }
+        .task { player.activate() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { player.savePlaybackState() }
+        }
         .alert("OnUm mini", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
             Button("OK") { player.error = nil }
         } message: {

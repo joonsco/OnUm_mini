@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import Observation
 import UIKit
 
@@ -10,16 +11,30 @@ final class Player {
     private(set) var duration = 0.0
     private(set) var artwork: UIImage?
     private(set) var waveform: [Double] = []
-    var shuffle = false
-    var repeatTrack = false
+    var shuffle = false { didSet { savePreferences(); updateNowPlaying() } }
+    var repeatTrack = false { didSet { savePreferences() } }
     var error: String?
     var importing = false
 
     @ObservationIgnored private let audio = AVPlayer()
     @ObservationIgnored private var completion: NSObjectProtocol?
+    @ObservationIgnored private var itemStatus: NSKeyValueObservation?
+    @ObservationIgnored private var rateObserver: NSKeyValueObservation?
+    @ObservationIgnored private var positionObserver: Any?
+    @ObservationIgnored private var systemObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var remoteCommands: [(MPRemoteCommand, Any)] = []
+    private var playRequested = false
+    private var activated = false
+    private var libraryAvailable = false
+    private var pendingSeek: Double?
+    private var seekGeneration = 0
+    private let saved = UserDefaults.standard
     private let folder = URL.documentsDirectory.appending(path: "Music", directoryHint: .isDirectory)
     private var manifest: URL { folder.appending(path: "library.json") }
-    var elapsed: Double { audio.currentTime().seconds.isFinite ? audio.currentTime().seconds : 0 }
+    var elapsed: Double {
+        let time = pendingSeek ?? audio.currentTime().seconds
+        return time.isFinite ? time : 0
+    }
     var playing: Bool { audio.rate != 0 }
 
     init() {
@@ -28,14 +43,33 @@ final class Player {
             if FileManager.default.fileExists(atPath: manifest.path) {
                 tracks = try JSONDecoder().decode([Track].self, from: Data(contentsOf: manifest))
             }
+            libraryAvailable = true
         } catch {
             self.error = error.localizedDescription
+        }
+        recent = (saved.stringArray(forKey: "onum.recent") ?? [])
+            .compactMap { UUID(uuidString: $0) }.filter { id in tracks.contains { $0.id == id } }
+        shuffle = saved.bool(forKey: "onum.shuffle")
+        repeatTrack = saved.bool(forKey: "onum.repeat")
+    }
+
+    func activate() {
+        guard !activated else { return }
+        activated = true
+        configureSystemControls()
+        if let id = saved.string(forKey: "onum.track"),
+           let last = tracks.first(where: { $0.id.uuidString == id }) {
+            select(last, autoplay: false, startAt: saved.double(forKey: "onum.position"))
         }
     }
 
     // 외부 파일은 앱 보관함으로 복사하고, 재생 가능한 음원만 목록에 등록한다.
     func add(_ sources: [URL]) async {
         guard !importing else { return }
+        guard libraryAvailable else {
+            error = "Could not open the music library. Existing files have been kept."
+            return
+        }
         importing = true
         defer { importing = false }
         var failures: [String] = []
@@ -52,7 +86,7 @@ final class Player {
                 let asset = AVURLAsset(url: destination)
                 guard try await asset.load(.isPlayable),
                       try await !asset.loadTracks(withMediaType: .audio).isEmpty else {
-                    throw CocoaError(.fileReadCorruptFile)
+                    throw ImportError.unsupportedAudio
                 }
                 let metadata = (try? await asset.load(.commonMetadata)) ?? []
                 let title = try? await AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierTitle).first?.load(.stringValue)
@@ -74,6 +108,11 @@ final class Player {
         if !failures.isEmpty { error = "Could not import:\n" + failures.joined(separator: "\n") }
     }
 
+    private enum ImportError: LocalizedError {
+        case unsupportedAudio
+        var errorDescription: String? { "This file has no supported audio track or is damaged." }
+    }
+
     // 파일 제공자가 원격 파일을 내려받는 동안 읽기 접근을 조정한다.
     nonisolated private static func copyCoordinated(from source: URL, to destination: URL) throws {
         let coordinator = NSFileCoordinator()
@@ -88,11 +127,18 @@ final class Player {
     }
 
     // 재생 항목을 바꾸고, 커버와 파형은 해당 곡이 계속 선택된 경우에만 반영한다.
-    func select(_ track: Track) {
-        if let completion { NotificationCenter.default.removeObserver(completion) }
+    func select(_ track: Track, autoplay: Bool = true, startAt: Double = 0) {
         let url = folder.appending(path: track.filename)
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            error = "Could not find \(track.title). Import it again from Files."
+            return
+        }
+        if let completion { NotificationCenter.default.removeObserver(completion) }
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
+        playRequested = false
+        seekGeneration += 1
+        pendingSeek = nil
         audio.replaceCurrentItem(with: item)
         current = track
         duration = track.duration ?? 0
@@ -100,21 +146,40 @@ final class Player {
         waveform = []
         recent.removeAll { $0 == track.id }
         recent.insert(track.id, at: 0)
+        if recent.count > 30 { recent.removeLast(recent.count - 30) }
+        let position = startAt.isFinite ? max(0, startAt) : 0
+        saved.set(track.id.uuidString, forKey: "onum.track")
+        saved.set(position, forKey: "onum.position")
+        savePreferences()
+        if position > 0 { requestSeek(position) }
+        updateNowPlaying()
+        itemStatus = item.observe(\.status, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard let self, self.audio.currentItem === item, item.status == .failed else { return }
+                self.playRequested = false
+                self.error = item.error?.localizedDescription ?? "Could not play \(track.title)."
+                self.updateNowPlaying()
+            }
+        }
         completion = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard self?.current?.id == track.id else { return }
-                guard let self else { return }
+                guard let self, self.audio.currentItem === item else { return }
                 if self.repeatTrack {
                     self.seek(0)
                     self.play()
                 } else {
-                    self.advance(1)
+                    if self.canAdvance(1) { self.advance(1) }
+                    else {
+                        self.playRequested = false
+                        self.savePlaybackState()
+                        self.updateNowPlaying()
+                    }
                 }
             }
         }
-        play()
+        if autoplay { play() }
         Task {
             let seconds = (try? await asset.load(.duration).seconds) ?? track.duration ?? 0
             let metadata = (try? await asset.load(.commonMetadata)) ?? []
@@ -122,6 +187,7 @@ final class Player {
             guard audio.currentItem === item else { return }
             duration = seconds.isFinite ? max(0, seconds) : 0
             artwork = image.flatMap { UIImage(data: $0) }
+            updateNowPlaying()
             let peaks = await Task.detached(priority: .utility) { Self.audioPeaks(at: url) }.value
             guard audio.currentItem === item else { return }
             waveform = peaks
@@ -154,8 +220,8 @@ final class Player {
 
     func toggle() {
         guard current != nil else { return }
-        if playing {
-            audio.pause()
+        if playRequested {
+            pause()
         } else {
             if duration > 0 && elapsed >= duration - 0.1 { seek(0) }
             play()
@@ -163,14 +229,127 @@ final class Player {
     }
 
     private func play() {
+        guard current != nil else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback)
             try session.setActive(true)
+            playRequested = true
             audio.play()
+            updateNowPlaying()
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    private func pause() {
+        playRequested = false
+        audio.pause()
+        savePlaybackState()
+        updateNowPlaying()
+    }
+
+    // 앱이 종료되어도 마지막 곡과 위치, 최근 목록을 복구할 수 있도록 저장한다.
+    private func savePreferences() {
+        saved.set(recent.map(\.uuidString), forKey: "onum.recent")
+        saved.set(shuffle, forKey: "onum.shuffle")
+        saved.set(repeatTrack, forKey: "onum.repeat")
+    }
+
+    func savePlaybackState() {
+        guard let current else { return }
+        saved.set(current.id.uuidString, forKey: "onum.track")
+        saved.set(pendingSeek ?? elapsed, forKey: "onum.position")
+        savePreferences()
+    }
+
+    // 잠금 화면과 이어폰 명령을 앱의 동일한 재생 제어에 연결한다.
+    private func configureSystemControls() {
+        let commands = MPRemoteCommandCenter.shared()
+        addCommand(commands.playCommand) { $0.play() }
+        addCommand(commands.pauseCommand) { $0.pause() }
+        addCommand(commands.togglePlayPauseCommand) { $0.toggle() }
+        addCommand(commands.nextTrackCommand) { $0.advance(1) }
+        addCommand(commands.previousTrackCommand) { $0.advance(-1) }
+        let seek = commands.changePlaybackPositionCommand
+        let seekTarget = seek.addTarget { [weak self] event in
+            guard let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime else { return .commandFailed }
+            Task { @MainActor in self?.seek(position) }
+            return .success
+        }
+        remoteCommands.append((seek, seekTarget))
+        rateObserver = audio.observe(\.rate, options: [.new]) { [weak self] _, _ in
+            Task { @MainActor in self?.updateNowPlaying() }
+        }
+        positionObserver = audio.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 5, preferredTimescale: 600), queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.savePlaybackState()
+                self?.updateNowPlaying()
+            }
+        }
+        let notifications = NotificationCenter.default
+        systemObservers.append(notifications.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] event in
+            let type = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let options = event.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor in
+                guard let self else { return }
+                if type == AVAudioSession.InterruptionType.began.rawValue {
+                    self.savePlaybackState()
+                    self.updateNowPlaying()
+                } else if type == AVAudioSession.InterruptionType.ended.rawValue {
+                    if self.playRequested, AVAudioSession.InterruptionOptions(rawValue: options ?? 0).contains(.shouldResume) {
+                        self.play()
+                    } else {
+                        self.pause()
+                    }
+                }
+            }
+        })
+        systemObservers.append(notifications.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] event in
+            let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                Task { @MainActor in self?.pause() }
+            }
+        })
+        updateNowPlaying()
+    }
+
+    private func addCommand(_ command: MPRemoteCommand, action: @escaping @MainActor (Player) -> Void) {
+        let target = command.addTarget { [weak self] _ in
+            guard let self else { return .commandFailed }
+            Task { @MainActor in action(self) }
+            return .success
+        }
+        remoteCommands.append((command, target))
+    }
+
+    private func updateNowPlaying() {
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = current != nil
+        commands.pauseCommand.isEnabled = current != nil
+        commands.togglePlayPauseCommand.isEnabled = current != nil
+        commands.nextTrackCommand.isEnabled = canAdvance(1)
+        commands.previousTrackCommand.isEnabled = canAdvance(-1)
+        commands.changePlaybackPositionCommand.isEnabled = duration > 0
+        guard let track = current else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: pendingSeek ?? elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: audio.rate
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+        if let artwork {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     func canAdvance(_ offset: Int) -> Bool {
@@ -191,6 +370,20 @@ final class Player {
     // 재생 위치를 음원의 시작과 끝 사이로 제한한다.
     func seek(_ seconds: Double) {
         guard duration > 0, seconds.isFinite else { return }
-        audio.seek(to: CMTime(seconds: min(max(0, seconds), duration), preferredTimescale: 600))
+        requestSeek(min(max(0, seconds), duration))
+    }
+
+    private func requestSeek(_ position: Double) {
+        seekGeneration += 1
+        let generation = seekGeneration
+        pendingSeek = position
+        audio.seek(to: CMTime(seconds: position, preferredTimescale: 600)) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.seekGeneration == generation else { return }
+                self.pendingSeek = nil
+                self.savePlaybackState()
+                self.updateNowPlaying()
+            }
+        }
     }
 }

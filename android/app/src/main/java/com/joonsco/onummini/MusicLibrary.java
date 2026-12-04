@@ -54,14 +54,20 @@ final class MusicLibrary {
 
     // 시스템 파일 선택기에서 받은 URI를 열고 원본 이름을 확인한다.
     synchronized void importUri(Uri uri) throws Exception {
-        String name = null;
-        try (var cursor = context.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
-        }
+        String name = uri.getLastPathSegment();
         if (name == null || name.trim().isEmpty()) name = "Audio";
+        try (var cursor = context.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String displayName = cursor.getString(0);
+                if (displayName != null && !displayName.trim().isEmpty()) name = displayName;
+            }
+        }
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("File provider did not open " + name);
+            if (input == null) throw new IOException("The file provider did not open this item");
             importAudio(input, name);
+        } catch (Exception failure) {
+            String detail = failure.getLocalizedMessage();
+            throw new IOException(name + ": " + (detail == null ? "Could not read audio" : detail), failure);
         }
     }
 
@@ -94,7 +100,7 @@ final class MusicLibrary {
             try {
                 media.setDataSource(destination.getAbsolutePath());
                 if (!"yes".equals(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))) {
-                    throw new IOException(name + " contains no supported audio");
+                    throw new IOException("No supported audio track was found");
                 }
                 String fallback = separator > 0 ? name.substring(0, separator) : name;
                 track = new Track(id, filename, metadata(media, MediaMetadataRetriever.METADATA_KEY_TITLE, fallback),

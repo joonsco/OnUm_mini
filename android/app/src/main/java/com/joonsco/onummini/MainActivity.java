@@ -1,7 +1,10 @@
 package com.joonsco.onummini;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -26,33 +29,40 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import androidx.media3.common.AudioAttributes;
-import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import com.google.common.util.concurrent.ListenableFuture;
+import org.json.JSONArray;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = 0xff1b1c1e, SURFACE = 0xff28292e, DOCK = 0xff303035;
     private static final int ACCENT = 0xffff913b, MUTED = 0xffb5b5b8;
     private static final int PICK_AUDIO = 1;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService waveformWorker = Executors.newSingleThreadExecutor();
+    private Future<?> waveformJob;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<MusicLibrary.Track> recent = new ArrayList<>();
     private final int[] palette = {0xffa36e45, 0xff395061, 0xff514e49, 0xff784438};
 
-    private ExoPlayer player;
+    private MediaController player;
+    private ListenableFuture<MediaController> controllerFuture;
     private MusicLibrary library;
     private List<MusicLibrary.Track> tracks = new ArrayList<>();
     private MusicLibrary.Track current;
     private Bitmap artwork;
+    private float[] waveform = new float[0];
+    private WaveformView waveformView;
     private String tab = "Home", section = "Songs", query = "";
     private boolean nowPlaying, importing, dragging;
     private LinearLayout root, results;
@@ -68,30 +78,26 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        player = new ExoPlayer.Builder(this).build();
-        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true);
-        player.setHandleAudioBecomingNoisy(true);
-        player.addListener(new Player.Listener() {
-            @Override public void onMediaItemTransition(MediaItem item, int reason) {
-                if (item == null) return;
-                for (MusicLibrary.Track track : tracks) {
-                    if (track.id().equals(item.mediaId)) {
-                        current = track;
-                        recent.remove(track);
-                        recent.add(0, track);
-                        artwork = null;
-                        loadArt(track);
-                        render();
-                        break;
+        SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
+        controllerFuture = new MediaController.Builder(this, token).buildAsync();
+        controllerFuture.addListener(() -> {
+            if (isDestroyed()) return;
+            try {
+                player = controllerFuture.get();
+                player.addListener(new Player.Listener() {
+                    @Override public void onMediaItemTransition(MediaItem item, int reason) {
+                        selectCurrent(item);
                     }
-                }
-            }
 
-            @Override public void onPlayerError(PlaybackException failure) {
-                tell("Playback failed: " + failure.getErrorCodeName());
+                    @Override public void onPlayerError(PlaybackException failure) {
+                        tell("Playback failed: " + failure.getErrorCodeName());
+                    }
+                });
+                connectPlayback();
+            } catch (Exception failure) {
+                tell("Could not connect to playback");
             }
-        });
+        }, this::runOnUiThread);
         render();
         io.execute(() -> {
             try {
@@ -101,7 +107,7 @@ public final class MainActivity extends Activity {
                     if (isDestroyed()) return;
                     library = opened;
                     tracks = saved;
-                    render();
+                    connectPlayback();
                 });
             } catch (Exception failure) {
                 runOnUiThread(() -> tell("Could not open library"));
@@ -154,7 +160,11 @@ public final class MainActivity extends Activity {
                 if (isDestroyed()) return;
                 tracks = imported;
                 importing = false;
-                if (!failures.isEmpty()) tell("Could not import: " + String.join(", ", failures));
+                if (!failures.isEmpty()) {
+                    new AlertDialog.Builder(this).setTitle("Some audio could not be imported")
+                            .setMessage(String.join("\n", failures))
+                            .setPositiveButton(android.R.string.ok, null).show();
+                }
                 if (sample) {
                     // 이전에 가져온 곡이 있어도 테스트 음원을 직접 선택한다.
                     for (MusicLibrary.Track track : tracks) {
@@ -169,18 +179,68 @@ public final class MainActivity extends Activity {
         });
     }
 
-    // 보관함 순서로 재생 목록을 구성하고 선택한 곡부터 시작한다.
+    // 서비스가 이미 재생 중이면 현재 곡에 연결하고, 새 세션에서는 마지막 위치를 일시정지 상태로 연다.
+    private void connectPlayback() {
+        if (library == null || player == null) { render(); return; }
+        SharedPreferences saved = getSharedPreferences(PlaybackService.STATE, MODE_PRIVATE);
+        recent.clear();
+        try {
+            JSONArray ids = new JSONArray(saved.getString(PlaybackService.RECENT, "[]"));
+            for (int i = 0; i < ids.length(); i++) {
+                MusicLibrary.Track track = findTrack(ids.getString(i));
+                if (track != null) recent.add(track);
+            }
+        } catch (Exception ignored) {
+            // 저장된 최근 재생을 읽을 수 없어도 보관함은 열 수 있다.
+        }
+        MediaItem existing = player.getCurrentMediaItem();
+        if (existing != null) {
+            selectCurrent(existing);
+        } else {
+            MusicLibrary.Track previous = findTrack(saved.getString(PlaybackService.TRACK_ID, ""));
+            if (previous != null) {
+                prepare(previous, Math.max(0, saved.getLong(PlaybackService.POSITION, 0)), false);
+            }
+            render();
+        }
+    }
+
+    private MusicLibrary.Track findTrack(String id) {
+        for (MusicLibrary.Track track : tracks) if (track.id().equals(id)) return track;
+        return null;
+    }
+
+    private void selectCurrent(MediaItem item) {
+        if (item == null) return;
+        MusicLibrary.Track track = findTrack(item.mediaId);
+        if (track == null || track == current) return;
+        current = track;
+        recent.remove(track);
+        recent.add(0, track);
+        if (recent.size() > 30) recent.remove(recent.size() - 1);
+        artwork = null;
+        waveform = new float[0];
+        loadArt(track);
+        loadWaveform(track);
+        render();
+    }
+
+    // 미디어 세션에는 파일 경로 대신 보관함 ID를 전달한다.
     private void play(MusicLibrary.Track track) {
-        if (library == null) return;
+        prepare(track, 0, true);
+    }
+
+    private void prepare(MusicLibrary.Track track, long position, boolean playNow) {
+        if (library == null || player == null) return;
         List<MediaItem> items = new ArrayList<>();
         for (MusicLibrary.Track entry : tracks) {
-            items.add(new MediaItem.Builder().setMediaId(entry.id()).setUri(Uri.fromFile(library.file(entry))).build());
+            items.add(new MediaItem.Builder().setMediaId(entry.id()).build());
         }
         int index = tracks.indexOf(track);
         if (index < 0) return;
-        player.setMediaItems(items, index, 0);
+        player.setMediaItems(items, index, position);
         player.prepare();
-        player.play();
+        if (playNow) player.play();
     }
 
     private void loadArt(MusicLibrary.Track track) {
@@ -216,6 +276,7 @@ public final class MainActivity extends Activity {
 
     private void render() {
         seek = null;
+        waveformView = null;
         miniButton = null;
         playbackButton = null;
         int screen = getResources().getDisplayMetrics().widthPixels;
@@ -448,6 +509,9 @@ public final class MainActivity extends Activity {
         String credits = String.join(" · ", current.artist(), current.album()).replaceAll("^ · | · $", "");
         if (!credits.isEmpty()) add(content, label(credits, 15, MUTED), -2, 4);
         if (!current.format().isEmpty()) add(content, label(current.format(), 15, ACCENT), -2, 4);
+        waveformView = new WaveformView();
+        waveformView.setVisibility(waveform.length == 0 ? View.GONE : View.VISIBLE);
+        add(content, waveformView, 48, 12);
         seek = new SeekBar(this);
         seek.setContentDescription("Playback position");
         seek.setMax(1000);
@@ -508,6 +572,7 @@ public final class MainActivity extends Activity {
 
     // 재생 엔진 상태와 버튼, 재생 시간을 맞춘다. 슬라이더를 끄는 동안은 위치를 덮어쓰지 않는다.
     private void syncPlayback() {
+        if (player == null) return;
         for (TextView button : new TextView[]{miniButton, playbackButton}) {
             if (button == null) continue;
             button.setText(player.isPlaying() ? "Ⅱ" : "▶");
@@ -516,6 +581,7 @@ public final class MainActivity extends Activity {
         if (seek == null || dragging) return;
         long total = Math.max(0, player.getDuration());
         long position = Math.max(0, player.getCurrentPosition());
+        if (waveformView != null) waveformView.setProgress(total > 0 ? (float) position / total : 0);
         seek.setEnabled(total > 0);
         seek.setProgress(total > 0 ? (int) Math.min(1000, position * 1000 / total) : 0);
         elapsed.setText(time(position));
@@ -528,14 +594,11 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
-    @Override protected void onStop() {
-        if (player != null) player.pause();
-        super.onStop();
-    }
-
     @Override protected void onDestroy() {
         handler.removeCallbacks(tick);
-        if (player != null) player.release();
+        if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
+        if (waveformJob != null) waveformJob.cancel(true);
+        waveformWorker.shutdownNow();
         io.shutdown();
         super.onDestroy();
     }
@@ -588,6 +651,53 @@ public final class MainActivity extends Activity {
         view.setTypeface(null, Typeface.BOLD);
         if (android.os.Build.VERSION.SDK_INT >= 28) view.setAccessibilityHeading(true);
         add(parent, view, -2, 14);
+    }
+
+    // 곡이 바뀌면 이전 분석을 취소하고, 결과는 현재 재생 화면에만 적용한다.
+    private void loadWaveform(MusicLibrary.Track track) {
+        if (waveformJob != null) waveformJob.cancel(true);
+        if (library == null) return;
+        waveformJob = waveformWorker.submit(() -> {
+            float[] peaks = Waveform.read(library.file(track));
+            if (Thread.currentThread().isInterrupted()) return;
+            runOnUiThread(() -> {
+                if (isDestroyed() || current != track) return;
+                waveform = peaks;
+                if (waveformView != null) {
+                    waveformView.setVisibility(peaks.length == 0 ? View.GONE : View.VISIBLE);
+                    waveformView.invalidate();
+                }
+            });
+        });
+    }
+
+    private final class WaveformView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+
+        WaveformView() {
+            super(MainActivity.this);
+            setContentDescription("Audio waveform");
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+
+        void setProgress(float value) {
+            if (Math.abs(progress - value) < 0.002f) return;
+            progress = value;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            if (waveform.length == 0) return;
+            float step = (float) getWidth() / waveform.length;
+            float width = step * 0.55f;
+            for (int i = 0; i < waveform.length; i++) {
+                paint.setColor(i + 1 <= progress * waveform.length ? ACCENT : 0xff414146);
+                float height = Math.max(dp(3), getHeight() * waveform[i]);
+                float left = i * step;
+                canvas.drawRoundRect(left, getHeight() - height, left + width, getHeight(), width / 2, width / 2, paint);
+            }
+        }
     }
 
     private final class Cover extends View {

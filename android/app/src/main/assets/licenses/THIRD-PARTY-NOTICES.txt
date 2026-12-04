@@ -2,12 +2,15 @@ OnUm mini for Android uses these third-party runtime components under
 the Apache License, Version 2.0. The license text is in Apache-2.0.txt.
 
 AndroidX Media3 1.11.1 (Common, Container, Database, DataSource,
-Decoder, ExoPlayer, Extractor)
+Decoder, ExoPlayer, Extractor, Session)
 Copyright The Android Open Source Project
 https://github.com/androidx/media
 
-AndroidX Annotation 1.6.0, Annotation Experimental 1.3.1,
-and ExifInterface 1.3.6
+AndroidX Annotation 1.8.0, Annotation Experimental 1.3.1,
+Architecture Components Core 2.2.0, Collection 1.2.0,
+Concurrent Futures 1.2.0, Core 1.9.0, ExifInterface 1.3.6,
+Lifecycle 2.8.0, Media 1.7.0, ProfileInstaller 1.3.1,
+Startup Runtime 1.1.1, Tracing 1.0.0, and VersionedParcelable 1.1.1
 Copyright The Android Open Source Project
 https://github.com/androidx/androidx
 
@@ -17,9 +20,11 @@ https://github.com/google/guava
 The Guava dependency graph also contains an empty ListenableFuture
 compatibility artifact, 9999.0-empty-to-avoid-conflict-with-guava.
 
-Kotlin Standard Library 2.2.10 and JetBrains Java Annotations 13.0
+Kotlin Standard Library 2.2.10 (JDK adapters 1.8.20),
+Kotlinx Coroutines 1.7.3, and JetBrains Java Annotations 23.0.0
 Copyright JetBrains s.r.o.
 https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
 https://github.com/JetBrains/java-annotations
 
 The Gradle wrapper is build tooling under the Apache License, Version 2.0.
