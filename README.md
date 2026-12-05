@@ -1,6 +1,6 @@
 # OnUm mini
 
-iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이어입니다. **현재 버전은 0.1.3**이며 두 플랫폼의 빌드 번호는 **4**입니다.
+iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이어입니다. **현재 버전은 0.1.4**이며 두 플랫폼의 빌드 번호는 **5**입니다.
 
 ## 홈 화면
 
@@ -26,9 +26,16 @@ iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이
 
 - APK는 `android/app/build/outputs/apk/debug/app-debug.apk`에 생성됩니다. **Music options → Add music from Files**에서 음원을 가져오며, 디버그 빌드에는 **Add test audio**가 있습니다.
 
+## 즐겨찾기, 재생목록, 클라우드 가져오기
+
+- 전체 재생 화면의 하트로 즐겨찾기를 추가하거나 제거합니다. 홈의 **Favorites**와 **Recently Played**에서 다시 재생할 수 있습니다.
+- **Lists → New Playlist**에서 이름과 곡을 선택합니다. 목록 옆 **…** 메뉴에서 이름이나 포함된 곡을 수정하고 목록을 삭제할 수 있습니다.
+- **Music options → Add music from Files or Cloud**에서 시스템 파일 선택기를 엽니다. iPhone은 파일 앱의 둘러보기에서 iCloud Drive와 활성화된 Google Drive·Dropbox 위치를 사용합니다. Android는 설치된 파일 제공자를 선택하거나 제공자 앱에서 음원 파일을 **공유 → OnUm mini**로 보냅니다. Android에서 iCloud Drive 파일은 웹에서 다운로드한 뒤 가져올 수 있습니다.
+- 블루투스 출력 기기는 휴대전화에서 연결하고 시스템의 미디어 출력 메뉴에서 선택합니다.
+
 ## 변경 이력과 라이선스
 
-[0.1.3 릴리스 기록](docs/releases/0.1.3.md) · [0.1.2 릴리스 기록](docs/releases/0.1.2.md) · [0.1.1 릴리스 기록](docs/releases/0.1.1.md)
+[0.1.4 릴리스 기록](docs/releases/0.1.4.md) · [0.1.3 릴리스 기록](docs/releases/0.1.3.md) · [0.1.2 릴리스 기록](docs/releases/0.1.2.md) · [0.1.1 릴리스 기록](docs/releases/0.1.1.md)
 
 - 코드와 빌드 변경은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다. 버전 관리 방식은 [AGENTS.md](AGENTS.md)에 있습니다.
 - 프로젝트 코드는 [MIT 라이선스](LICENSE)를 따릅니다. [iPhone 고지](ios/NOTICE-OnUm.txt)와 [Android 오픈소스 고지](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)를 함께 제공합니다.

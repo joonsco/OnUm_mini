@@ -61,6 +61,8 @@ final class MusicLibrary {
                 String displayName = cursor.getString(0);
                 if (displayName != null && !displayName.trim().isEmpty()) name = displayName;
             }
+        } catch (RuntimeException ignored) {
+            // 일부 제공자는 이름 조회를 지원하지 않아도 실제 파일은 열 수 있다.
         }
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
             if (input == null) throw new IOException("The file provider did not open this item");

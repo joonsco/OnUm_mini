@@ -25,6 +25,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
@@ -73,6 +74,8 @@ public final class MainActivity extends Activity {
     private MediaController player;
     private ListenableFuture<MediaController> controllerFuture;
     private MusicLibrary library;
+    private MusicCollections collections;
+    private final List<Uri> pendingSharedAudio = new ArrayList<>();
     private List<MusicLibrary.Track> tracks = new ArrayList<>();
     private MusicLibrary.Track current;
     private Bitmap artwork;
@@ -93,6 +96,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        collections = new MusicCollections(this);
+        if (state == null) receiveSharedAudio(getIntent());
         int savedColumns = getPreferences(MODE_PRIVATE).getInt("coverColumns", 3);
         if (savedColumns >= 2 && savedColumns <= 4) coverColumns = savedColumns;
         SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
@@ -125,6 +130,7 @@ public final class MainActivity extends Activity {
                     library = opened;
                     tracks = saved;
                     connectPlayback();
+                    importPendingShares();
                 });
             } catch (Exception failure) {
                 runOnUiThread(() -> tell("Could not open library"));
@@ -137,7 +143,9 @@ public final class MainActivity extends Activity {
         if (library == null || importing) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("audio/*");
+        // 클라우드 제공자가 음원 MIME 유형을 모를 때도 선택할 수 있게 한다.
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/octet-stream"});
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(intent, PICK_AUDIO);
     }
@@ -145,15 +153,51 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != PICK_AUDIO || result != RESULT_OK || data == null) return;
-        List<Uri> uris = new ArrayList<>();
-        if (data.getClipData() != null) {
-            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
-                uris.add(data.getClipData().getItemAt(i).getUri());
-            }
-        } else if (data.getData() != null) {
-            uris.add(data.getData());
+        importTracks(audioUris(data), false);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        receiveSharedAudio(intent);
+    }
+
+    // 드라이브·드롭박스 같은 제공자에서 공유한 content URI만 받아 즉시 복사한다.
+    private void receiveSharedAudio(Intent intent) {
+        if (intent == null || (!Intent.ACTION_SEND.equals(intent.getAction())
+                && !Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()))) return;
+        for (Uri uri : audioUris(intent)) {
+            if (!pendingSharedAudio.contains(uri)) pendingSharedAudio.add(uri);
         }
-        importTracks(uris, false);
+        importPendingShares();
+    }
+
+    private List<Uri> audioUris(Intent intent) {
+        List<Uri> uris = new ArrayList<>();
+        if (intent.getClipData() != null) {
+            for (int i = 0; i < intent.getClipData().getItemCount(); i++) {
+                Uri uri = intent.getClipData().getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        }
+        if (intent.getData() != null) uris.add(intent.getData());
+        if (Intent.ACTION_SEND.equals(intent.getAction())) {
+            android.os.Parcelable shared = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (shared instanceof Uri uri) uris.add(uri);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<?> shared = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (shared != null) for (Object entry : shared) if (entry instanceof Uri uri) uris.add(uri);
+        }
+        List<Uri> permitted = new ArrayList<>();
+        for (Uri uri : uris) if (uri != null && "content".equals(uri.getScheme()) && !permitted.contains(uri)) permitted.add(uri);
+        return permitted;
+    }
+
+    private void importPendingShares() {
+        if (library == null || importing || pendingSharedAudio.isEmpty()) return;
+        List<Uri> next = new ArrayList<>(pendingSharedAudio);
+        pendingSharedAudio.clear();
+        importTracks(next, false);
     }
 
     // 파일 복사와 메타데이터 읽기는 작업 스레드에서 수행한다.
@@ -177,6 +221,7 @@ public final class MainActivity extends Activity {
                 if (isDestroyed()) return;
                 tracks = imported;
                 importing = false;
+                importPendingShares();
                 if (!failures.isEmpty()) {
                     new AlertDialog.Builder(this).setTitle("Some audio could not be imported")
                             .setMessage(String.join("\n", failures))
@@ -216,7 +261,9 @@ public final class MainActivity extends Activity {
         } else {
             MusicLibrary.Track previous = findTrack(saved.getString(PlaybackService.TRACK_ID, ""));
             if (previous != null) {
-                prepare(previous, Math.max(0, saved.getLong(PlaybackService.POSITION, 0)), false);
+                List<MusicLibrary.Track> queue = restoredQueue(saved);
+                if (!queue.contains(previous)) queue = tracks;
+                prepare(previous, Math.max(0, saved.getLong(PlaybackService.POSITION, 0)), false, queue);
             }
             render();
         }
@@ -244,16 +291,36 @@ public final class MainActivity extends Activity {
 
     // 미디어 세션에는 파일 경로 대신 보관함 ID를 전달한다.
     private void play(MusicLibrary.Track track) {
-        prepare(track, 0, true);
+        getSharedPreferences(PlaybackService.STATE, MODE_PRIVATE).edit().remove("playlistQueue").apply();
+        prepare(track, 0, true, tracks);
     }
 
-    private void prepare(MusicLibrary.Track track, long position, boolean playNow) {
+    private void playPlaylist(MusicCollections.Playlist list, List<MusicLibrary.Track> songs) {
+        if (songs.isEmpty() || player == null) return;
+        getSharedPreferences(PlaybackService.STATE, MODE_PRIVATE).edit()
+                .putString("playlistQueue", new JSONArray(list.trackIds()).toString()).apply();
+        prepare(songs.get(0), 0, true, songs);
+    }
+
+    // 앱을 다시 열면 마지막 곡과 함께 활성 재생목록의 순서도 복원한다.
+    private List<MusicLibrary.Track> restoredQueue(SharedPreferences saved) {
+        try {
+            JSONArray ids = new JSONArray(saved.getString("playlistQueue", "[]"));
+            List<String> list = new ArrayList<>();
+            for (int i = 0; i < ids.length(); i++) list.add(ids.getString(i));
+            return tracksFor(list);
+        } catch (org.json.JSONException ignored) {
+            return tracks;
+        }
+    }
+
+    private void prepare(MusicLibrary.Track track, long position, boolean playNow, List<MusicLibrary.Track> queue) {
         if (library == null || player == null) return;
         List<MediaItem> items = new ArrayList<>();
-        for (MusicLibrary.Track entry : tracks) {
+        for (MusicLibrary.Track entry : queue) {
             items.add(new MediaItem.Builder().setMediaId(entry.id()).build());
         }
-        int index = tracks.indexOf(track);
+        int index = queue.indexOf(track);
         if (index < 0) return;
         player.setMediaItems(items, index, position);
         player.prepare();
@@ -366,7 +433,7 @@ public final class MainActivity extends Activity {
         TextView menu = action("⚙", "Music options", () -> {});
         menu.setOnClickListener(view -> {
             PopupMenu options = new PopupMenu(this, view);
-            options.getMenu().add("Add music from Files").setOnMenuItemClickListener(item -> { pickAudio(); return true; });
+            options.getMenu().add("Add music from Files or Cloud").setOnMenuItemClickListener(item -> { pickAudio(); return true; });
             if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 options.getMenu().add("Add test audio").setOnMenuItemClickListener(item -> {
                     importTracks(java.util.Collections.emptyList(), true);
@@ -422,13 +489,13 @@ public final class MainActivity extends Activity {
         switch (tab) {
             case "Home" -> showHome(results);
             case "Library" -> showLibrary(results);
-            case "Lists" -> add(results, label("Playlist editing is not available in this build.", 16, MUTED), -2, 16);
+            case "Lists" -> showPlaylists(results);
             case "EQ" -> add(results, label("Audio equalization is not available in this build.", 16, MUTED), -2, 16);
             default -> { }
         }
     }
 
-    // 최근 재생 카드를 두 열로 배치하고 보관함 분류를 아래에 표시한다.
+    // 최근 재생과 즐겨찾기는 홈에 표시하고 보관함 분류는 그대로 사용한다.
     private void showHome(LinearLayout content) {
         LinearLayout gridHeader = row();
         TextView recentHeading = label("Recently Played", 23, Color.WHITE);
@@ -457,31 +524,13 @@ public final class MainActivity extends Activity {
         add(content, gridHeader, -2, 9);
 
         // 선택한 열 수만큼 한 행을 채우고, 마지막 행의 빈 칸은 여백으로 남긴다.
-        int count = Math.min(coverColumns * coverColumns, recent.size());
-        for (int first = 0; first < count; first += coverColumns) {
-            LinearLayout cards = row();
-            cards.setGravity(Gravity.TOP);
-            for (int column = 0; column < coverColumns; column++) {
-                int index = first + column;
-                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
-                if (column > 0) cell.leftMargin = dp(8);
-                if (index >= count) {
-                    cards.addView(new View(this), cell);
-                    continue;
-                }
-                MusicLibrary.Track track = recent.get(index);
-                LinearLayout card = column();
-                Cover cover = new Cover(track == current ? artwork : null, discColor(track), null);
-                card.addView(cover, new LinearLayout.LayoutParams(-1, -2));
-                loadRecentArt(track, cover);
-                TextView title = label(track.title(), 13, Color.WHITE);
-                title.setSingleLine(true);
-                title.setEllipsize(TextUtils.TruncateAt.END);
-                add(card, title, -2, 5);
-                card.setOnClickListener(view -> play(track));
-                cards.addView(card, cell);
-            }
-            add(content, cards, -2, 8);
+        showCoverGrid(content, recent.subList(0, Math.min(coverColumns * coverColumns, recent.size())));
+        heading(content, "Favorites");
+        List<MusicLibrary.Track> favorites = tracksFor(collections.favorites());
+        if (favorites.isEmpty()) {
+            add(content, label("Use the heart in Now Playing to save a favorite.", 14, MUTED), -2, 4);
+        } else {
+            showCoverGrid(content, favorites);
         }
         heading(content, "Library");
         String[] sections = {"Songs", "Albums", "Artists", "Playlists"};
@@ -501,6 +550,140 @@ public final class MainActivity extends Activity {
             add(content, entry, 44, 0);
         }
         if (tracks.isEmpty() || recent.isEmpty()) add(content, action("+  Add music", "Add music", this::pickAudio), 46, 8);
+    }
+
+    private void showCoverGrid(LinearLayout content, List<MusicLibrary.Track> entries) {
+        int count = entries.size();
+        for (int first = 0; first < count; first += coverColumns) {
+            LinearLayout cards = row();
+            cards.setGravity(Gravity.TOP);
+            for (int column = 0; column < coverColumns; column++) {
+                int index = first + column;
+                LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+                if (column > 0) cell.leftMargin = dp(8);
+                if (index >= count) {
+                    cards.addView(new View(this), cell);
+                    continue;
+                }
+                MusicLibrary.Track track = entries.get(index);
+                LinearLayout card = column();
+                Cover cover = new Cover(track == current ? artwork : null, discColor(track), null);
+                card.addView(cover, new LinearLayout.LayoutParams(-1, -2));
+                loadRecentArt(track, cover);
+                TextView title = label(track.title(), 13, Color.WHITE);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                add(card, title, -2, 5);
+                card.setOnClickListener(view -> play(track));
+                card.setOnLongClickListener(view -> {
+                    PopupMenu options = new PopupMenu(this, view);
+                    options.getMenu().add(favoriteLabel(track)).setOnMenuItemClickListener(item -> {
+                        toggleFavorite(track);
+                        return true;
+                    });
+                    options.show();
+                    return true;
+                });
+                cards.addView(card, cell);
+            }
+            add(content, cards, -2, 8);
+        }
+    }
+
+    private List<MusicLibrary.Track> tracksFor(List<String> ids) {
+        Map<String, MusicLibrary.Track> lookup = new HashMap<>();
+        for (MusicLibrary.Track track : tracks) lookup.put(track.id(), track);
+        List<MusicLibrary.Track> result = new ArrayList<>();
+        for (String id : ids) {
+            MusicLibrary.Track track = lookup.get(id);
+            if (track != null) result.add(track);
+        }
+        return result;
+    }
+
+    private String favoriteLabel(MusicLibrary.Track track) {
+        return collections.isFavorite(track.id()) ? "Remove from Favorites" : "Add to Favorites";
+    }
+
+    private void toggleFavorite(MusicLibrary.Track track) {
+        if (collections.toggleFavorite(track.id())) render();
+        else tell("Could not save favorites");
+    }
+
+    private void showPlaylists(LinearLayout content) {
+        add(content, action("+ New Playlist", "New Playlist", () -> editPlaylist(null)), 46, 8);
+        for (MusicCollections.Playlist list : collections.playlists()) {
+            List<MusicLibrary.Track> songs = tracksFor(list.trackIds());
+            LinearLayout line = row();
+            LinearLayout details = column();
+            details.setGravity(Gravity.CENTER_VERTICAL);
+            details.addView(label(list.name(), 18, Color.WHITE));
+            details.addView(label(songs.size() + " songs", 13, MUTED));
+            details.setContentDescription("Play " + list.name());
+            if (!songs.isEmpty()) details.setOnClickListener(view -> playPlaylist(list, songs));
+            line.addView(details, new LinearLayout.LayoutParams(0, -1, 1));
+            TextView options = action("⋯", "Options for " + list.name(), () -> {});
+            options.setOnClickListener(view -> {
+                PopupMenu menu = new PopupMenu(this, view);
+                menu.getMenu().add("Edit Playlist").setOnMenuItemClickListener(item -> {
+                    editPlaylist(list); return true;
+                });
+                menu.getMenu().add("Delete Playlist").setOnMenuItemClickListener(item -> {
+                    new AlertDialog.Builder(this).setTitle("Delete this playlist?")
+                            .setMessage("Songs stay in your library.")
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton("Delete Playlist", (dialog, which) -> {
+                                if (collections.deletePlaylist(list.id())) renderResults();
+                                else tell("Could not delete playlist");
+                            }).show();
+                    return true;
+                });
+                menu.show();
+            });
+            line.addView(options, square(44));
+            add(content, line, 56, 4);
+        }
+    }
+
+    // 곡 선택 순서를 저장하며 이름을 바꾸거나 곡을 제거할 때도 동일한 편집기를 사용한다.
+    private void editPlaylist(MusicCollections.Playlist previous) {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout fields = column();
+        fields.setPadding(dp(18), dp(8), dp(18), 0);
+        scroll.addView(fields);
+        EditText name = new EditText(this);
+        name.setHint("Playlist name");
+        name.setSingleLine(true);
+        List<String> selected = new ArrayList<>();
+        if (previous != null) {
+            name.setText(previous.name());
+            selected.addAll(previous.trackIds());
+        }
+        fields.addView(name);
+        if (tracks.isEmpty()) fields.addView(label("Import music to add songs.", 14, MUTED));
+        for (MusicLibrary.Track track : tracks) {
+            CheckBox check = new CheckBox(this);
+            check.setText(track.title());
+            check.setChecked(selected.contains(track.id()));
+            check.setOnCheckedChangeListener((view, enabled) -> {
+                if (enabled && !selected.contains(track.id())) selected.add(track.id());
+                else if (!enabled) selected.remove(track.id());
+            });
+            fields.addView(check);
+        }
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(previous == null ? "New Playlist" : "Edit Playlist").setView(scroll)
+                .setNegativeButton(android.R.string.cancel, null).setPositiveButton("Save", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            if (name.getText().toString().trim().isEmpty()) { name.setError("Enter a playlist name"); return; }
+            if (!collections.savePlaylist(previous, name.getText().toString(), selected)) {
+                tell("Could not save playlist");
+                return;
+            }
+            dialog.dismiss();
+            renderResults();
+        }));
+        dialog.show();
     }
 
     private String gridName(int columns) { return columns + " × " + columns; }
@@ -595,7 +778,16 @@ public final class MainActivity extends Activity {
         header.addView(new View(this), square(44));
         content.addView(header);
         content.addView(new Cover(artwork, discColor(current), current.title()), new LinearLayout.LayoutParams(-1, artworkSize));
-        heading(content, current.title());
+        LinearLayout trackHeader = row();
+        TextView trackTitle = label(current.title(), 23, Color.WHITE);
+        trackTitle.setTypeface(null, Typeface.BOLD);
+        trackHeader.addView(trackTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        MusicLibrary.Track shownTrack = current;
+        TextView favorite = action(collections.isFavorite(shownTrack.id()) ? "♥" : "♡",
+                favoriteLabel(shownTrack), () -> toggleFavorite(shownTrack));
+        favorite.setTextColor(ACCENT);
+        trackHeader.addView(favorite, square(44));
+        add(content, trackHeader, -2, 8);
         String credits = String.join(" · ", current.artist(), current.album()).replaceAll("^ · | · $", "");
         if (!credits.isEmpty()) add(content, label(credits, 15, MUTED), -2, 4);
         if (!current.format().isEmpty()) add(content, label(current.format(), 15, ACCENT), -2, 4);

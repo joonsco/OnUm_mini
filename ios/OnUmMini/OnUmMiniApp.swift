@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 private let accent = Color(red: 1, green: 0.56, blue: 0.22)
 private let appBackground = Color(red: 0.105, green: 0.109, blue: 0.119)
@@ -52,11 +51,20 @@ private struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("onum.coverGrid") private var coverGrid: CoverGrid = .three
     @State private var player = Player()
+    @State private var collections = MusicCollections()
     @State private var query = ""
     @State private var importing = false
     @State private var showingPlayer = false
     @State private var tab: MusicTab = .home
     @State private var section: LibrarySection = .songs
+
+    @State private var editor: PlaylistSheet?
+    @State private var pendingDeletion: MusicPlaylist?
+
+    private struct PlaylistSheet: Identifiable {
+        var playlist: MusicPlaylist?
+        var id: String { playlist?.id.uuidString ?? "new" }
+    }
 
     private var searchActive: Bool {
         !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -73,9 +81,7 @@ private struct LibraryView: View {
                     switch tab {
                     case .home: homeContents
                     case .library: libraryContents
-                    case .lists:
-                        ContentUnavailableView("Playlists", systemImage: "music.note.list",
-                                               description: Text("Playlist editing is not available in this build."))
+                    case .lists: playlistsContents
                     case .eq:
                         ContentUnavailableView("Equalizer", systemImage: "slider.horizontal.3",
                                                description: Text("Audio equalization is not available in this build."))
@@ -89,23 +95,35 @@ private struct LibraryView: View {
         .overlay(alignment: .top) {
             if player.importing { ProgressView("Importing audio…").padding().background(.regularMaterial, in: Capsule()) }
         }
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.audio] + ["flac", "wav", "m4a", "alac"].compactMap { UTType(filenameExtension: $0) },
-                      allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls): Task { await player.add(urls) }
-            case .failure(let issue): player.error = issue.localizedDescription
+        .sheet(isPresented: $importing) {
+            AudioFilePicker { urls in
+                importing = false
+                if !urls.isEmpty { Task { await player.add(urls) } }
+            }.ignoresSafeArea()
+        }
+        .sheet(item: $editor) { request in
+            PlaylistEditor(playlist: request.playlist, tracks: player.tracks) { name, tracks in
+                collections.savePlaylist(id: request.playlist?.id, name: name, tracks: tracks)
             }
         }
-        .fullScreenCover(isPresented: $showingPlayer) { NowPlayingView(player: player) }
+        .fullScreenCover(isPresented: $showingPlayer) {
+            NowPlayingView(player: player, collections: collections)
+        }
+        .confirmationDialog("Delete this playlist?", isPresented: Binding(
+            get: { pendingDeletion != nil }, set: { if !$0 { pendingDeletion = nil } }
+        ), titleVisibility: .visible, presenting: pendingDeletion) { list in
+            Button("Delete Playlist", role: .destructive) { collections.deletePlaylist(list.id) }
+        } message: { _ in
+            Text("Songs stay in your library.")
+        }
         .task { player.activate() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { player.savePlaybackState() }
         }
-        .alert("OnUm mini", isPresented: Binding(get: { player.error != nil }, set: { if !$0 { player.error = nil } })) {
-            Button("OK") { player.error = nil }
+        .alert("OnUm mini", isPresented: Binding(get: { player.error != nil || collections.error != nil }, set: { if !$0 { player.error = nil; collections.error = nil } })) {
+            Button("OK") { player.error = nil; collections.error = nil }
         } message: {
-            Text(player.error ?? "")
+            Text(player.error ?? collections.error ?? "")
         }
     }
 
@@ -121,7 +139,7 @@ private struct LibraryView: View {
             }
             Spacer()
             Menu {
-                Button("Add music from Files", systemImage: "folder") { importing = true }
+                Button("Add music from Files or Cloud", systemImage: "folder") { importing = true }
                 #if targetEnvironment(simulator)
                 if let sample = Bundle.main.url(forResource: "OnUm-Test-Tone", withExtension: "wav") {
                     Button("Add test audio", systemImage: "waveform") { Task { await player.add([sample]) } }
@@ -165,14 +183,13 @@ private struct LibraryView: View {
                         .padding(.horizontal, 9).frame(minHeight: 44)
                 }.accessibilityLabel("Cover grid").accessibilityValue(coverGrid.title)
             }
-            if !recent.isEmpty {
-                LazyVGrid(columns: coverGrid.columns, alignment: .leading, spacing: 10) {
-                    ForEach(recent) { track in
-                        Button { player.select(track) } label: {
-                            RecentCover(track: track, player: player)
-                        }.buttonStyle(.plain)
-                    }
-                }
+            if !recent.isEmpty { homeGrid(recent) }
+            Text("Favorites").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            let favorites = player.tracks(withIDs: collections.favorites)
+            if favorites.isEmpty {
+                Text("Use the heart in Now Playing to save a favorite.").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                homeGrid(favorites)
             }
             Text("Library").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
@@ -193,6 +210,49 @@ private struct LibraryView: View {
             if player.tracks.isEmpty || recent.isEmpty {
                 Button("Add music", systemImage: "plus.circle") { importing = true }
                     .buttonStyle(.bordered).disabled(player.importing)
+            }
+        }
+    }
+
+    // 최근 곡과 즐겨찾기에 동일한 커버 스타일과 즐겨찾기 동작을 제공한다.
+    private func homeGrid(_ tracks: [Track]) -> some View {
+        LazyVGrid(columns: coverGrid.columns, alignment: .leading, spacing: 10) {
+            ForEach(tracks) { track in
+                Button { player.select(track) } label: {
+                    RecentCover(track: track, player: player)
+                }.buttonStyle(.plain)
+                    .contextMenu {
+                        Button(collections.isFavorite(track.id) ? "Remove from Favorites" : "Add to Favorites",
+                               systemImage: collections.isFavorite(track.id) ? "heart.slash" : "heart") {
+                            collections.toggleFavorite(track.id)
+                        }
+                    }
+            }
+        }
+    }
+
+    private var playlistsContents: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button("New Playlist", systemImage: "plus") { editor = PlaylistSheet() }.buttonStyle(.bordered)
+            ForEach(collections.playlists) { playlist in
+                let songs = player.tracks(withIDs: playlist.tracks)
+                HStack {
+                    Button {
+                        if let first = songs.first { player.select(first, queue: songs) }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(playlist.name).font(.headline)
+                            Text("\(songs.count) songs").font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(songs.isEmpty)
+                    Menu {
+                        Button("Edit Playlist", systemImage: "pencil") { editor = PlaylistSheet(playlist: playlist) }
+                        Button("Delete Playlist", systemImage: "trash", role: .destructive) { pendingDeletion = playlist }
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }.accessibilityLabel("Options for \(playlist.name)")
+                }
+                Divider()
             }
         }
     }
@@ -288,6 +348,7 @@ private struct LibraryView: View {
 
 private struct NowPlayingView: View {
     let player: Player
+    let collections: MusicCollections
     @Environment(\.dismiss) private var dismiss
     @State private var scrubbing = false
     @State private var position = 0.0
@@ -311,7 +372,14 @@ private struct NowPlayingView: View {
                 }
                 if let track = player.current {
                     Cover(image: player.artwork, trackID: track.id, title: track.title)
-                    Text(track.title).font(.title.bold())
+                    HStack {
+                        Text(track.title).font(.title.bold())
+                        Spacer()
+                        IconButton(name: collections.isFavorite(track.id) ? "heart.fill" : "heart",
+                                   label: collections.isFavorite(track.id) ? "Remove from Favorites" : "Add to Favorites") {
+                            collections.toggleFavorite(track.id)
+                        }.foregroundStyle(accent)
+                    }
                     let credits = [track.artist, track.album ?? ""].filter { !$0.isEmpty }
                     if !credits.isEmpty { Text(credits.joined(separator: " · ")).foregroundStyle(.secondary) }
                     Text(track.format).foregroundStyle(accent)

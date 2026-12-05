@@ -31,6 +31,8 @@ final class Player {
     private var libraryAvailable = false
     private var pendingSeek: Double?
     private var seekGeneration = 0
+    private var queueIDs: [UUID]?
+    private var playbackQueue: [Track] { queueIDs.map(tracks(withIDs:)) ?? tracks }
     private let saved = UserDefaults.standard
     private let folder = URL.documentsDirectory.appending(path: "Music", directoryHint: .isDirectory)
     private var manifest: URL { folder.appending(path: "library.json") }
@@ -62,7 +64,10 @@ final class Player {
         configureSystemControls()
         if let id = saved.string(forKey: "onum.track"),
            let last = tracks.first(where: { $0.id.uuidString == id }) {
-            select(last, autoplay: false, startAt: saved.double(forKey: "onum.position"))
+            let ids = saved.stringArray(forKey: "onum.queue")?.compactMap(UUID.init(uuidString:))
+            let queue = ids.map(tracks(withIDs:))
+            select(last, autoplay: false, startAt: saved.double(forKey: "onum.position"),
+                   queue: queue?.contains(where: { $0.id == last.id }) == true ? queue : nil)
         }
     }
 
@@ -157,12 +162,20 @@ final class Player {
     }
 
     // 재생 항목을 바꾸고, 커버와 파형은 해당 곡이 계속 선택된 경우에만 반영한다.
-    func select(_ track: Track, autoplay: Bool = true, startAt: Double = 0) {
+    func tracks(withIDs ids: [UUID]) -> [Track] {
+        let index = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { index[$0] }
+    }
+
+    func select(_ track: Track, autoplay: Bool = true, startAt: Double = 0, queue: [Track]? = nil) {
         let url = folder.appending(path: track.filename)
         guard FileManager.default.isReadableFile(atPath: url.path) else {
             error = "Could not find \(track.title). Import it again from Files."
             return
         }
+        // 재생목록에서 선택한 곡은 목록 순서로, 보관함에서 선택한 곡은 기존 순서로 재생한다.
+        queueIDs = queue?.map(\.id)
+        saved.set(queueIDs?.map(\.uuidString), forKey: "onum.queue")
         if let completion { NotificationCenter.default.removeObserver(completion) }
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
@@ -383,18 +396,21 @@ final class Player {
     }
 
     func canAdvance(_ offset: Int) -> Bool {
-        guard let index = tracks.firstIndex(where: { $0.id == current?.id }) else { return false }
-        if shuffle && offset > 0 { return tracks.count > 1 }
-        return tracks.indices.contains(index + offset)
+        let queue = playbackQueue
+        guard let index = queue.firstIndex(where: { $0.id == current?.id }) else { return false }
+        if shuffle && offset > 0 { return queue.count > 1 }
+        return queue.indices.contains(index + offset)
     }
 
     func advance(_ offset: Int) {
-        guard canAdvance(offset), let index = tracks.firstIndex(where: { $0.id == current?.id }) else { return }
+        let queue = playbackQueue
+        guard let index = queue.firstIndex(where: { $0.id == current?.id }) else { return }
+        let playlistQueue = queueIDs == nil ? nil : queue
         if shuffle && offset > 0 {
-            if let next = tracks.filter({ $0.id != current?.id }).randomElement() { select(next) }
-            return
+            if let next = queue.filter({ $0.id != current?.id }).randomElement() { select(next, queue: playlistQueue) }
+        } else if queue.indices.contains(index + offset) {
+            select(queue[index + offset], queue: playlistQueue)
         }
-        select(tracks[index + offset])
     }
 
     // 재생 위치를 음원의 시작과 끝 사이로 제한한다.
