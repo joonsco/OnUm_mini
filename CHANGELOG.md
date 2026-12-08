@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- iOS·Android에 검은 바이닐과 주황색 라벨의 앱 아이콘을 추가했다. Android 런처의 아이콘 모양과 테마 색상을 지원한다. iOS arm64 시뮬레이터 빌드와 Android 디버그 APK에 아이콘이 포함된 것을 확인했다.
+- OnUm 데스크톱 앱의 원본 아이콘(주황색 음표·재생 버튼·음파)을 iOS·Android 앱 아이콘에 적용했다. Android의 적응형 및 테마 아이콘도 같은 심볼을 사용한다.
 
 - iOS·Android 개인정보 처리방침의 문의 이메일을 labs@malgn.com으로 변경했다.
 
