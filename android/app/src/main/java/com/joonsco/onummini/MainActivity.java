@@ -543,11 +543,15 @@ public final class MainActivity extends Activity {
 
         int max = PlaybackEqualizer.MAX_GAIN;
         for (int hz : PlaybackEqualizer.FREQUENCIES) {
-            String frequency = getString(R.string.eq_frequency, hz);
+            String frequency = getString(R.string.eq_frequency, PlaybackEqualizer.frequency(eqSettings, hz));
             String key = PlaybackEqualizer.gainKey(hz);
             int saved = Math.max(-max, Math.min(max, eqSettings.getInt(key, 0)));
             TextView value = label(eqBandText(frequency, saved), 15, Color.WHITE);
-            add(content, value, -2, 8);
+            LinearLayout header = row();
+            header.addView(value, new LinearLayout.LayoutParams(0, -2, 1));
+            TextView edit = action("⋯", getString(R.string.eq_band_options, frequency), () -> editEqualizerBand(hz));
+            header.addView(edit, square(44));
+            add(content, header, 44, 0);
             SeekBar band = new SeekBar(this);
             band.setMax(max * 2);
             band.setProgress(saved + max);
@@ -566,10 +570,69 @@ public final class MainActivity extends Activity {
         String flat = getString(R.string.eq_reset);
         add(content, action(flat, flat, () -> {
             SharedPreferences.Editor reset = eqSettings.edit();
-            for (int hz : PlaybackEqualizer.FREQUENCIES) reset.remove(PlaybackEqualizer.gainKey(hz));
+            for (int hz : PlaybackEqualizer.FREQUENCIES) {
+                reset.remove(PlaybackEqualizer.gainKey(hz))
+                        .remove(PlaybackEqualizer.frequencyKey(hz)).remove(PlaybackEqualizer.qKey(hz));
+            }
             reset.apply();
             renderResults();
         }), 48, 12);
+    }
+
+    // 각 대역의 중심 주파수와 Q를 조정하고 한 번에 저장한다.
+    private void editEqualizerBand(int hz) {
+        LinearLayout fields = column();
+        fields.setPadding(dp(20), dp(8), dp(20), 0);
+        Locale locale = getResources().getConfiguration().getLocales().get(0);
+        EditText frequency = new EditText(this);
+        frequency.setKeyListener(android.text.method.DigitsKeyListener.getInstance(locale, false, false));
+        EditText q = new EditText(this);
+        q.setKeyListener(android.text.method.DigitsKeyListener.getInstance(locale, false, true));
+        java.text.NumberFormat number = java.text.NumberFormat.getNumberInstance(locale);
+        number.setGroupingUsed(false);
+        frequency.setText(number.format(PlaybackEqualizer.frequency(eqSettings, hz)));
+        q.setText(number.format(PlaybackEqualizer.qTenths(eqSettings, hz) / 10.0));
+        TextView frequencyLabel = new TextView(this);
+        frequencyLabel.setText(R.string.eq_center_frequency);
+        TextView qLabel = new TextView(this);
+        qLabel.setText(R.string.eq_quality_factor);
+        for (View view : new View[]{frequency, q}) view.setId(View.generateViewId());
+        frequencyLabel.setLabelFor(frequency.getId());
+        qLabel.setLabelFor(q.getId());
+        fields.addView(frequencyLabel);
+        fields.addView(frequency);
+        fields.addView(qLabel);
+        fields.addView(q);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.eq_settings).setView(fields)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save, null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            double hzValue = parseEqNumber(number, frequency.getText().toString());
+            double qValue = parseEqNumber(number, q.getText().toString());
+            if (!(hzValue >= PlaybackEqualizer.MIN_HZ && hzValue <= PlaybackEqualizer.MAX_HZ)) {
+                frequency.setError(getString(R.string.eq_frequency_range));
+                return;
+            }
+            if (!(qValue * 10 >= PlaybackEqualizer.MIN_Q_TENTHS && qValue * 10 <= PlaybackEqualizer.MAX_Q_TENTHS)) {
+                q.setError(getString(R.string.eq_q_range));
+                return;
+            }
+            eqSettings.edit().putInt(PlaybackEqualizer.frequencyKey(hz), (int) Math.round(hzValue))
+                    .putInt(PlaybackEqualizer.qKey(hz), (int) Math.round(qValue * 10)).apply();
+            dialog.dismiss();
+            renderResults();
+        }));
+        dialog.show();
+    }
+
+    private static double parseEqNumber(java.text.NumberFormat format, String value) {
+        java.text.ParsePosition position = new java.text.ParsePosition(0);
+        String input = value.trim();
+        Number parsed = format.parse(input, position);
+        if (parsed != null && position.getIndex() == input.length()) return parsed.doubleValue();
+        return Double.NaN;
     }
 
     private String eqBandText(String frequency, int gain) {

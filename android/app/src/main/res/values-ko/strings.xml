@@ -67,4 +67,10 @@
     <string name="eq_frequency">%1$d Hz</string>
     <string name="eq_band_value">%1$s · %2$+d dB</string>
     <string name="eq_reset">대역 초기화</string>
+    <string name="eq_band_options">%1$s 대역 편집</string>
+    <string name="eq_center_frequency">중심 주파수 (Hz)</string>
+    <string name="eq_quality_factor">Q (대역폭)</string>
+    <string name="eq_settings">EQ 대역 편집</string>
+    <string name="eq_frequency_range">20~20,000 Hz의 주파수를 입력하세요.</string>
+    <string name="eq_q_range">0.1~10 사이의 Q를 입력하세요.</string>
 </resources>

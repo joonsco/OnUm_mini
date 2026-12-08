@@ -30,4 +30,17 @@ https://github.com/JetBrains/java-annotations
 The Gradle wrapper is build tooling under the Apache License, Version 2.0.
 https://github.com/gradle/gradle
 
-OnUm mini project code is MIT-licensed. The notice is in OnUm-MIT.txt.
+The combined OnUm mini Android app is distributed under GPL-3.0-only.
+The license text is in GPL-3.0.txt. Original MIT notices are retained in
+OnUm-MIT.txt. Corresponding Source for each distributed build is available
+as identified in its release information:
+https://github.com/joonsco/OnUm_mini
+
+Equalizer314 by bearinmindcat and contributors, GPL-3.0-only
+https://github.com/bearinmindcat/Equalizer314
+Upstream revision: 4b47e67d5f89e660c5b13d6a11b428bcfd185bd9
+Source: app/src/main/java/com/bearinmind/equalizer314/dsp/BiquadFilter.kt
+Adaptation (2026-12-08): OnUm mini ports the bell filter coefficient
+calculation to Java and uses it in its own per-channel Media3 PCM path.
+The upstream filter cites the W3C Audio EQ Cookbook:
+https://www.w3.org/TR/audio-eq-cookbook/

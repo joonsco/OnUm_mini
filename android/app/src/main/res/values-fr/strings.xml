@@ -67,4 +67,10 @@
     <string name="eq_frequency">%1$d Hz</string>
     <string name="eq_band_value">%1$s · %2$+d dB</string>
     <string name="eq_reset">Réinitialiser les bandes</string>
+    <string name="eq_band_options">Modifier la bande %1$s</string>
+    <string name="eq_center_frequency">Fréquence centrale (Hz)</string>
+    <string name="eq_quality_factor">Q (largeur de bande)</string>
+    <string name="eq_settings">Modifier la bande EQ</string>
+    <string name="eq_frequency_range">Saisissez une fréquence entre 20 et 20 000 Hz.</string>
+    <string name="eq_q_range">Saisissez un Q entre 0,1 et 10.</string>
 </resources>
