@@ -26,7 +26,7 @@ final class MusicCollections {
         self.defaults = defaults
         if let data = defaults.data(forKey: key) {
             do { contents = try JSONDecoder().decode(Contents.self, from: data) }
-            catch { readable = false; self.error = "Saved playlists could not be read. Existing data has been kept." }
+            catch { readable = false; self.error = String(localized: "Saved playlists could not be read. Existing data has been kept.") }
         }
     }
 
@@ -57,7 +57,7 @@ final class MusicCollections {
     // 저장이 끝난 뒤 화면 상태를 바꾸고, 읽지 못한 기존 데이터는 보존한다.
     private func update(_ change: (inout Contents) -> Void) {
         guard readable else {
-            error = "Saved playlists could not be read. Existing data has been kept."
+            error = String(localized: "Saved playlists could not be read. Existing data has been kept.")
             return
         }
         var next = contents

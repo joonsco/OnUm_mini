@@ -37,7 +37,7 @@ struct PlaylistEditor: View {
                     }
                 }
             }
-            .navigationTitle(playlist == nil ? "New Playlist" : "Edit Playlist")
+            .navigationTitle(Text(playlist == nil ? LocalizedStringKey("New Playlist") : LocalizedStringKey("Edit Playlist")))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {

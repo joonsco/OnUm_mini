@@ -67,10 +67,13 @@
 				LastUpgradeCheck = 2720;
 			};
 			buildConfigurationList = A00000000000000000000002 /* Build configuration list for PBXProject "OnUmMini" */;
-			developmentRegion = ko;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
+				en,
 				ko,
+				ja,
+				fr,
 				Base,
 			);
 			mainGroup = A00000000000000000000003;

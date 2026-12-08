@@ -35,7 +35,7 @@ final class MusicLibrary {
     MusicLibrary(Context context) throws Exception {
         this.context = context.getApplicationContext();
         folder = new File(context.getFilesDir(), "music");
-        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("Cannot open music storage");
+        if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException(context.getString(R.string.storage_error));
         index = new File(folder, "library.json");
         if (!index.exists()) return;
         JSONArray entries = new JSONArray(new String(Files.readAllBytes(index.toPath()), StandardCharsets.UTF_8));
@@ -65,11 +65,11 @@ final class MusicLibrary {
             // 일부 제공자는 이름 조회를 지원하지 않아도 실제 파일은 열 수 있다.
         }
         try (InputStream input = context.getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new IOException("The file provider did not open this item");
+            if (input == null) throw new IOException(context.getString(R.string.provider_error));
             importAudio(input, name);
         } catch (Exception failure) {
             String detail = failure.getLocalizedMessage();
-            throw new IOException(name + ": " + (detail == null ? "Could not read audio" : detail), failure);
+            throw new IOException(name + ": " + (detail == null ? context.getString(R.string.read_audio_error) : detail), failure);
         }
     }
 
@@ -102,7 +102,7 @@ final class MusicLibrary {
             try {
                 media.setDataSource(destination.getAbsolutePath());
                 if (!"yes".equals(media.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))) {
-                    throw new IOException("No supported audio track was found");
+                    throw new IOException(context.getString(R.string.no_audio_track));
                 }
                 String fallback = separator > 0 ? name.substring(0, separator) : name;
                 track = new Track(id, filename, metadata(media, MediaMetadataRetriever.METADATA_KEY_TITLE, fallback),

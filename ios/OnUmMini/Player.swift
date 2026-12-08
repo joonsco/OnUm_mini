@@ -102,7 +102,7 @@ final class Player {
     func add(_ sources: [URL]) async {
         guard !importing else { return }
         guard libraryAvailable else {
-            error = "Could not open the music library. Existing files have been kept."
+            error = String(localized: "Could not open the music library. Existing files have been kept.")
             return
         }
         importing = true
@@ -140,12 +140,12 @@ final class Player {
                 failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        if !failures.isEmpty { error = "Could not import:\n" + failures.joined(separator: "\n") }
+        if !failures.isEmpty { error = String(localized: "Could not import:\n\(failures.joined(separator: "\n"))") }
     }
 
     private enum ImportError: LocalizedError {
         case unsupportedAudio
-        var errorDescription: String? { "This file has no supported audio track or is damaged." }
+        var errorDescription: String? { String(localized: "This file has no supported audio track or is damaged.") }
     }
 
     // 파일 제공자가 원격 파일을 내려받는 동안 읽기 접근을 조정한다.
@@ -170,7 +170,7 @@ final class Player {
     func select(_ track: Track, autoplay: Bool = true, startAt: Double = 0, queue: [Track]? = nil) {
         let url = folder.appending(path: track.filename)
         guard FileManager.default.isReadableFile(atPath: url.path) else {
-            error = "Could not find \(track.title). Import it again from Files."
+            error = String(localized: "Could not find \(track.title). Import it again from Files.")
             return
         }
         // 재생목록에서 선택한 곡은 목록 순서로, 보관함에서 선택한 곡은 기존 순서로 재생한다.
@@ -200,7 +200,7 @@ final class Player {
             Task { @MainActor in
                 guard let self, self.audio.currentItem === item, item.status == .failed else { return }
                 self.playRequested = false
-                self.error = item.error?.localizedDescription ?? "Could not play \(track.title)."
+                self.error = item.error?.localizedDescription ?? String(localized: "Could not play \(track.title).")
                 self.updateNowPlaying()
             }
         }

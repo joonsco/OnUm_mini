@@ -14,6 +14,9 @@ private let dockColor = Color(red: 0.184, green: 0.184, blue: 0.2)
 private enum MusicTab: String, CaseIterable {
     case home = "Home", library = "Library", lists = "Lists", eq = "EQ"
 
+    // 화면 제목만 번역하고 탐색 상태는 열거형 값으로 유지한다.
+    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+
     var icon: String {
         switch self {
         case .home: "house"
@@ -26,6 +29,9 @@ private enum MusicTab: String, CaseIterable {
 
 private enum LibrarySection: String, CaseIterable {
     case songs = "Songs", albums = "Albums", artists = "Artists", playlists = "Playlists"
+
+    // 화면 제목만 번역하고 탐색 상태는 열거형 값으로 유지한다.
+    var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
 
     var icon: String {
         switch self {
@@ -135,7 +141,7 @@ private struct LibraryView: View {
                     Text("mini").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 }.accessibilityElement(children: .combine)
             } else {
-                Text(tab.rawValue).font(.title.bold())
+                Text(tab.title).font(.title.bold())
             }
             Spacer()
             Menu {
@@ -200,7 +206,7 @@ private struct LibraryView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: item.icon).foregroundStyle(accent).frame(width: 20)
-                            Text(item.rawValue)
+                            Text(item.title)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }.frame(minHeight: 40).contentShape(Rectangle())
@@ -222,7 +228,7 @@ private struct LibraryView: View {
                     RecentCover(track: track, player: player)
                 }.buttonStyle(.plain)
                     .contextMenu {
-                        Button(collections.isFavorite(track.id) ? "Remove from Favorites" : "Add to Favorites",
+                        Button(collections.isFavorite(track.id) ? LocalizedStringKey("Remove from Favorites") : LocalizedStringKey("Add to Favorites"),
                                systemImage: collections.isFavorite(track.id) ? "heart.slash" : "heart") {
                             collections.toggleFavorite(track.id)
                         }
@@ -242,7 +248,7 @@ private struct LibraryView: View {
                     } label: {
                         VStack(alignment: .leading) {
                             Text(playlist.name).font(.headline)
-                            Text("\(songs.count) songs").font(.caption).foregroundStyle(.secondary)
+                            Text("Songs: \(songs.count)").font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }.buttonStyle(.plain).disabled(songs.isEmpty)
                     Menu {
@@ -261,7 +267,7 @@ private struct LibraryView: View {
         VStack(alignment: .leading, spacing: 12) {
             Picker("Library", selection: $section) {
                 ForEach([LibrarySection.songs, .albums, .artists], id: \.self) { item in
-                    Text(item.rawValue).tag(item)
+                    Text(item.title).tag(item)
                 }
             }.pickerStyle(.segmented)
             if section == .songs {
@@ -269,7 +275,8 @@ private struct LibraryView: View {
             } else {
                 let groups = Dictionary(grouping: player.tracks) { track in
                     let name = section == .albums ? (track.album ?? "") : track.artist
-                    return name.isEmpty ? (section == .albums ? "Unknown album" : "Unknown artist") : name
+                    if !name.isEmpty { return name }
+                    return section == .albums ? String(localized: "Unknown album") : String(localized: "Unknown artist")
                 }
                 ForEach(groups.keys.sorted(), id: \.self) { title in
                     DisclosureGroup(title) { trackRows(groups[title] ?? []) }.tint(accent)
@@ -336,7 +343,7 @@ private struct LibraryView: View {
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: item.icon).font(.system(size: 17))
-                            Text(item.rawValue).font(.caption2)
+                            Text(item.title).font(.caption2)
                         }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
                             .foregroundStyle(tab == item ? accent : .secondary)
                     }.buttonStyle(.plain).accessibilityAddTraits(tab == item ? .isSelected : [])
@@ -357,7 +364,7 @@ private struct NowPlayingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ZStack {
-                    Text("NOW PLAYING").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    Text("Now Playing").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     HStack {
                         IconButton(name: "chevron.down", label: "Close") { dismiss() }
                         Spacer()
@@ -397,7 +404,7 @@ private struct NowPlayingView: View {
                                 scrubbing = editing
                             })
                             .disabled(player.duration <= 0)
-                            .accessibilityLabel("재생 위치")
+                            .accessibilityLabel("Playback position")
                             HStack {
                                 Text(time(scrubbing ? position : elapsed))
                                 Spacer()
@@ -407,16 +414,16 @@ private struct NowPlayingView: View {
                                 IconButton(name: "shuffle", label: player.shuffle ? "Turn shuffle off" : "Turn shuffle on") {
                                     player.shuffle.toggle()
                                 }.foregroundStyle(player.shuffle ? accent : .secondary)
-                                IconButton(name: "backward.end.fill", label: "이전 곡") { player.advance(-1) }
+                                IconButton(name: "backward.end.fill", label: "Previous track") { player.advance(-1) }
                                     .disabled(!player.canAdvance(-1))
                                 Spacer()
                                 Button(action: player.toggle) {
                                     Image(systemName: player.playing ? "pause.fill" : "play.fill")
                                         .font(.title2).frame(width: 66, height: 66)
                                         .foregroundStyle(.black).background(accent, in: Circle())
-                                }.buttonStyle(.plain).accessibilityLabel(player.playing ? "일시정지" : "재생")
+                                }.buttonStyle(.plain).accessibilityLabel(Text(player.playing ? LocalizedStringKey("Pause") : LocalizedStringKey("Play")))
                                 Spacer()
-                                IconButton(name: "forward.end.fill", label: "다음 곡") { player.advance(1) }
+                                IconButton(name: "forward.end.fill", label: "Next track") { player.advance(1) }
                                     .disabled(!player.canAdvance(1))
                                 IconButton(name: "repeat.1", label: player.repeatTrack ? "Turn repeat off" : "Repeat track") {
                                     player.repeatTrack.toggle()
@@ -450,7 +457,7 @@ private struct NowPlayingView: View {
 
 private struct IconButton: View {
     let name: String
-    let label: String
+    let label: LocalizedStringKey
     let action: () -> Void
 
     var body: some View {
