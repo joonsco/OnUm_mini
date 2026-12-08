@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- iOS·Android에 검은 바이닐과 주황색 라벨의 앱 아이콘을 추가했다. Android 런처의 아이콘 모양과 테마 색상을 지원한다. iOS arm64 시뮬레이터 빌드와 Android 디버그 APK에 아이콘이 포함된 것을 확인했다.
+
 - iOS·Android 개인정보 처리방침의 문의 이메일을 labs@malgn.com으로 변경했다.
 
 - iOS 개인정보 처리방침을 추가하고 GitHub 메인 README에 iOS·Android 공개 정책 URL을 연결했다.
