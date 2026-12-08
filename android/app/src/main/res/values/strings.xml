@@ -9,7 +9,6 @@
     <string name="delete_playlist_confirm">Delete this playlist?</string>
     <string name="edit_playlist">Edit Playlist</string>
     <string name="eq">EQ</string>
-    <string name="eq_unavailable">Audio equalization is not available in this build.</string>
     <string name="favorite_add">Add to Favorites</string>
     <string name="favorite_remove">Remove from Favorites</string>
     <string name="favorites">Favorites</string>
@@ -34,7 +33,6 @@
     <string name="options_named">Options for %1$s</string>
     <string name="pause">Pause</string>
     <string name="play">Play</string>
-    <string name="play_named">Play %1$s</string>
     <string name="playback_connection_error">Could not connect to playback</string>
     <string name="playback_error">Playback failed: %1$s</string>
     <string name="playback_position">Playback position</string>
@@ -62,4 +60,11 @@
     <string name="unknown_album">Unknown album</string>
     <string name="unknown_artist">Unknown artist</string>
     <string name="waveform">Audio waveform</string>
+    <string name="playlist_empty">This playlist is empty.</string>
+    <string name="playlist_expand">Expand %1$s</string>
+    <string name="playlist_collapse">Collapse %1$s</string>
+    <string name="eq_enable">Enable equalizer</string>
+    <string name="eq_frequency">%1$d Hz</string>
+    <string name="eq_band_value">%1$s · %2$+d dB</string>
+    <string name="eq_reset">Reset bands</string>
 </resources>

@@ -242,15 +242,27 @@ private struct LibraryView: View {
             Button("New Playlist", systemImage: "plus") { editor = PlaylistSheet() }.buttonStyle(.bordered)
             ForEach(collections.playlists) { playlist in
                 let songs = player.tracks(withIDs: playlist.tracks)
-                HStack {
-                    Button {
-                        if let first = songs.first { player.select(first, queue: songs) }
+                HStack(alignment: .top) {
+                    // 제목은 수록곡을 펼치고, 곡을 선택하면 해당 목록 순서로 재생한다.
+                    DisclosureGroup {
+                        if songs.isEmpty {
+                            Text("This playlist is empty.").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        ForEach(songs) { track in
+                            Button {
+                                player.select(track, queue: songs)
+                            } label: {
+                                Label(track.title, systemImage: "music.note")
+                                    .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    .frame(minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
                     } label: {
                         VStack(alignment: .leading) {
                             Text(playlist.name).font(.headline)
                             Text("Songs: \(songs.count)").font(.caption).foregroundStyle(.secondary)
-                        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(songs.isEmpty)
+                        }.frame(minHeight: 44, alignment: .leading)
+                    }
                     Menu {
                         Button("Edit Playlist", systemImage: "pencil") { editor = PlaylistSheet(playlist: playlist) }
                         Button("Delete Playlist", systemImage: "trash", role: .destructive) { pendingDeletion = playlist }
@@ -317,7 +329,8 @@ private struct LibraryView: View {
                     HStack(spacing: 2) {
                         Button { showingPlayer = true } label: {
                             HStack(spacing: 9) {
-                                Cover(image: player.artwork, trackID: track.id).frame(width: 36)
+                                Cover(image: player.artwork, trackID: track.id, rotates: true, playing: player.playing)
+                                    .id(track.id).frame(width: 36)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(track.title).lineLimit(1).font(.subheadline)
                                     Text(track.format).font(.caption).foregroundStyle(.secondary)
@@ -378,7 +391,8 @@ private struct NowPlayingView: View {
                     }
                 }
                 if let track = player.current {
-                    Cover(image: player.artwork, trackID: track.id, title: track.title)
+                    Cover(image: player.artwork, trackID: track.id, title: track.title, rotates: true, playing: player.playing)
+                        .id(track.id)
                     HStack {
                         Text(track.title).font(.title.bold())
                         Spacer()
@@ -489,6 +503,24 @@ private struct Cover: View {
     let image: UIImage?
     let trackID: UUID
     var title: String? = nil
+    var rotates = false
+    var playing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var spinStart: Date?
+    @State private var spinElapsed: TimeInterval = 0
+
+    private var spinning: Bool { rotates && playing && !reduceMotion && scenePhase == .active }
+
+    // 재생이 멈추면 마지막 각도를 유지하고 다시 재생할 때 이어서 돌린다.
+    private func updateSpin(_ spinning: Bool) {
+        if spinning {
+            spinStart = .now
+        } else if let spinStart {
+            spinElapsed += Date.now.timeIntervalSince(spinStart)
+            self.spinStart = nil
+        }
+    }
 
     // 곡 ID로 색을 정해 홈·미니 플레이어·전체 재생에서 같은 바이닐을 유지한다.
     private var coverColor: Color {
@@ -510,6 +542,18 @@ private struct Cover: View {
     }
 
     var body: some View {
+        TimelineView(.animation(paused: !spinning)) { time in
+            let elapsed = spinElapsed + (spinStart.map { max(0, time.date.timeIntervalSince($0)) } ?? 0)
+            let angle = Angle.degrees(rotates && !reduceMotion ? elapsed.truncatingRemainder(dividingBy: 8) * 45 : 0)
+            artwork(angle: angle)
+        }
+        .onChange(of: spinning, initial: true) { _, active in updateSpin(active) }
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: title == nil ? 10 : 0))
+        .accessibilityHidden(true)
+    }
+
+    private func artwork(angle: Angle) -> some View {
         ZStack {
             if title == nil {
                 coverColor
@@ -518,7 +562,9 @@ private struct Cover: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             if let image {
-                Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }
+                Color.clear.overlay {
+                    Image(uiImage: image).resizable().scaledToFill()
+                }.clipped().rotationEffect(angle)
             } else {
                 GeometryReader { geometry in
                     let size = geometry.size.width
@@ -533,7 +579,11 @@ private struct Cover: View {
                             if title != nil { Circle().fill(.white.opacity(0.28)) }
                         }.frame(width: size * 0.22)
                         Circle().fill(.black).frame(width: size * 0.033)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if rotates {
+                            Circle().fill(Color(white: 0.9)).frame(width: size * 0.024)
+                                .offset(y: -size * 0.07)
+                        }
+                    }.rotationEffect(angle).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(y: title == nil ? 0 : -size * 0.05)
                     if let title {
                         Text(title.uppercased()).font(.system(size: size * 0.048, weight: .semibold))
@@ -544,8 +594,6 @@ private struct Cover: View {
                     }
                 }
             }
-        }.aspectRatio(1, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: title == nil ? 10 : 0))
-            .accessibilityHidden(true)
+        }
     }
 }

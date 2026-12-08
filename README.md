@@ -42,7 +42,11 @@ Android 앱에서는 **Music options → Privacy Policy**에서도 확인할 수
 - 전체 재생 화면의 하트로 즐겨찾기를 추가하거나 제거합니다. 홈의 **Favorites**와 **Recently Played**에서 다시 재생할 수 있습니다.
 - **Lists → New Playlist**에서 이름과 곡을 선택합니다. 목록 옆 **…** 메뉴에서 이름이나 포함된 곡을 수정하고 목록을 삭제할 수 있습니다.
 - **Music options → Add music from Files or Cloud**에서 시스템 파일 선택기를 엽니다. iPhone은 파일 앱의 둘러보기에서 iCloud Drive와 활성화된 Google Drive·Dropbox 위치를 사용합니다. Android는 설치된 파일 제공자를 선택하거나 제공자 앱에서 음원 파일을 **공유 → OnUm mini**로 보냅니다. Android에서 iCloud Drive 파일은 웹에서 다운로드한 뒤 가져올 수 있습니다.
+- 재생 중에는 미니 플레이어와 전체 재생 화면에서 앨범 커버가 회전합니다. 커버 이미지가 없는 곡은 바이닐이 회전합니다.
+- Android의 **EQ** 탭에서 이퀄라이저를 켜고 주파수 대역별 게인을 조절하거나 초기화할 수 있습니다. 10개 대역을 각각 −12 dB부터 +12 dB까지 조절할 수 있습니다.
 - 블루투스 출력 기기는 휴대전화에서 연결하고 시스템의 미디어 출력 메뉴에서 선택합니다.
+
+[Android EQ 화면](docs/screenshots/playback/android-equalizer.png) · [Android 재생목록 펼치기 화면](docs/screenshots/playback/android-expanded-playlist.png)
 
 ## 변경 이력과 라이선스
 

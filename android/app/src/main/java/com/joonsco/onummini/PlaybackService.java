@@ -3,6 +3,7 @@ package com.joonsco.onummini;
 import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,6 +13,10 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.common.audio.AudioProcessor;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import com.google.common.util.concurrent.Futures;
@@ -33,6 +38,7 @@ public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
     private ExoPlayer player;
     private SharedPreferences state;
+    private PlaybackEqualizer equalizer;
 
     private final Runnable checkpoint = new Runnable() {
         @Override public void run() {
@@ -45,7 +51,17 @@ public final class PlaybackService extends MediaSessionService {
         super.onCreate();
         state = getSharedPreferences(STATE, MODE_PRIVATE);
         // 화면이 닫혀도 서비스가 재생 엔진과 시스템 미디어 세션을 유지한다.
-        player = new ExoPlayer.Builder(this).build();
+        equalizer = new PlaybackEqualizer(getSharedPreferences(PlaybackEqualizer.PREFERENCES, MODE_PRIVATE));
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override protected AudioSink buildAudioSink(Context context, boolean floatOutput, boolean playbackParams) {
+                // EQ를 PCM 경로에 연결해 블루투스와 스피커 모두에 같은 설정을 적용한다.
+                return new DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(floatOutput)
+                        .setEnableAudioOutputPlaybackParameters(playbackParams)
+                        .setAudioProcessors(new AudioProcessor[]{equalizer}).build();
+            }
+        };
+        player = new ExoPlayer.Builder(this, renderers).build();
         player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true);
         player.setHandleAudioBecomingNoisy(true);
@@ -128,6 +144,8 @@ public final class PlaybackService extends MediaSessionService {
         handler.removeCallbacks(checkpoint);
         savePosition();
         if (session != null) session.release();
+        if (equalizer != null) equalizer.close();
+        equalizer = null;
         if (player != null) player.release();
         player = null;
         session = null;

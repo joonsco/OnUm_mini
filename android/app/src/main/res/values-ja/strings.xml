@@ -9,7 +9,6 @@
     <string name="delete_playlist_confirm">このプレイリストを削除しますか？</string>
     <string name="edit_playlist">プレイリストを編集</string>
     <string name="eq">EQ</string>
-    <string name="eq_unavailable">このビルドではイコライザーを使用できません。</string>
     <string name="favorite_add">お気に入りに追加</string>
     <string name="favorite_remove">お気に入りから削除</string>
     <string name="favorites">お気に入り</string>
@@ -34,7 +33,6 @@
     <string name="options_named">%1$sのオプション</string>
     <string name="pause">一時停止</string>
     <string name="play">再生</string>
-    <string name="play_named">%1$sを再生</string>
     <string name="playback_connection_error">再生サービスに接続できませんでした</string>
     <string name="playback_error">再生できませんでした: %1$s</string>
     <string name="playback_position">再生位置</string>
@@ -62,4 +60,11 @@
     <string name="unknown_album">不明なアルバム</string>
     <string name="unknown_artist">不明なアーティスト</string>
     <string name="waveform">音声波形</string>
+    <string name="playlist_empty">このプレイリストは空です。</string>
+    <string name="playlist_expand">%1$sを展開</string>
+    <string name="playlist_collapse">%1$sを折りたたむ</string>
+    <string name="eq_enable">イコライザーを有効にする</string>
+    <string name="eq_frequency">%1$d Hz</string>
+    <string name="eq_band_value">%1$s · %2$+d dB</string>
+    <string name="eq_reset">帯域をリセット</string>
 </resources>

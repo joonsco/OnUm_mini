@@ -1,5 +1,6 @@
 package com.joonsco.onummini;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -18,6 +19,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.LruCache;
 import android.text.Editable;
@@ -30,6 +32,7 @@ import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.media3.common.MediaItem;
@@ -70,6 +73,10 @@ public final class MainActivity extends Activity {
     private final Set<String> missingCovers = new HashSet<>();
     private final Map<String, List<WeakReference<Cover>>> pendingCovers = new HashMap<>();
     private int coverColumns = 3;
+    private final Set<String> expandedPlaylists = new HashSet<>();
+    private SharedPreferences eqSettings;
+    private boolean coverSpinning;
+    private long spinStarted, spinElapsed;
 
     private MediaController player;
     private ListenableFuture<MediaController> controllerFuture;
@@ -81,6 +88,7 @@ public final class MainActivity extends Activity {
     private Bitmap artwork;
     private float[] waveform = new float[0];
     private WaveformView waveformView;
+    private Cover playerCover;
     private String tab = "Home", section = "Songs", query = "";
     private boolean nowPlaying, importing, dragging;
     private LinearLayout root, results;
@@ -97,6 +105,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         collections = new MusicCollections(this);
+        eqSettings = getSharedPreferences(PlaybackEqualizer.PREFERENCES, MODE_PRIVATE);
         if (state == null) receiveSharedAudio(getIntent());
         int savedColumns = getPreferences(MODE_PRIVATE).getInt("coverColumns", 3);
         if (savedColumns >= 2 && savedColumns <= 4) coverColumns = savedColumns;
@@ -109,6 +118,10 @@ public final class MainActivity extends Activity {
                 player.addListener(new Player.Listener() {
                     @Override public void onMediaItemTransition(MediaItem item, int reason) {
                         selectCurrent(item);
+                    }
+
+                    @Override public void onIsPlayingChanged(boolean playing) {
+                        syncPlayback();
                     }
 
                     @Override public void onPlayerError(PlaybackException failure) {
@@ -296,6 +309,8 @@ public final class MainActivity extends Activity {
         MusicLibrary.Track track = findTrack(item.mediaId);
         if (track == null || track == current) return;
         current = track;
+        spinElapsed = 0;
+        spinStarted = SystemClock.uptimeMillis();
         recent.remove(track);
         recent.add(0, track);
         if (recent.size() > 30) recent.remove(recent.size() - 1);
@@ -312,11 +327,11 @@ public final class MainActivity extends Activity {
         prepare(track, 0, true, tracks);
     }
 
-    private void playPlaylist(MusicCollections.Playlist list, List<MusicLibrary.Track> songs) {
+    private void playPlaylist(MusicCollections.Playlist list, List<MusicLibrary.Track> songs, MusicLibrary.Track first) {
         if (songs.isEmpty() || player == null) return;
         getSharedPreferences(PlaybackService.STATE, MODE_PRIVATE).edit()
                 .putString("playlistQueue", new JSONArray(list.trackIds()).toString()).apply();
-        prepare(songs.get(0), 0, true, songs);
+        prepare(first, 0, true, songs);
     }
 
     // 앱을 다시 열면 마지막 곡과 함께 활성 재생목록의 순서도 복원한다.
@@ -416,6 +431,7 @@ public final class MainActivity extends Activity {
     private void render() {
         seek = null;
         waveformView = null;
+        playerCover = null;
         miniButton = null;
         playbackButton = null;
         int screen = getResources().getDisplayMetrics().widthPixels;
@@ -511,9 +527,53 @@ public final class MainActivity extends Activity {
             case "Home" -> showHome(results);
             case "Library" -> showLibrary(results);
             case "Lists" -> showPlaylists(results);
-            case "EQ" -> add(results, label(getString(R.string.eq_unavailable), 16, MUTED), -2, 16);
+            case "EQ" -> showEqualizer(results);
             default -> { }
         }
+    }
+
+    private void showEqualizer(LinearLayout content) {
+        Switch enabled = new Switch(this);
+        enabled.setText(getString(R.string.eq_enable));
+        enabled.setTextColor(Color.WHITE);
+        enabled.setChecked(eqSettings.getBoolean(PlaybackEqualizer.ENABLED, false));
+        enabled.setOnCheckedChangeListener((button, checked) ->
+                eqSettings.edit().putBoolean(PlaybackEqualizer.ENABLED, checked).apply());
+        add(content, enabled, 48, 12);
+
+        int max = PlaybackEqualizer.MAX_GAIN;
+        for (int hz : PlaybackEqualizer.FREQUENCIES) {
+            String frequency = getString(R.string.eq_frequency, hz);
+            String key = PlaybackEqualizer.gainKey(hz);
+            int saved = Math.max(-max, Math.min(max, eqSettings.getInt(key, 0)));
+            TextView value = label(eqBandText(frequency, saved), 15, Color.WHITE);
+            add(content, value, -2, 8);
+            SeekBar band = new SeekBar(this);
+            band.setMax(max * 2);
+            band.setProgress(saved + max);
+            band.setContentDescription(frequency);
+            band.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    int gain = progress - max;
+                    value.setText(eqBandText(frequency, gain));
+                    if (fromUser) eqSettings.edit().putInt(key, gain).apply();
+                }
+                @Override public void onStartTrackingTouch(SeekBar bar) {}
+                @Override public void onStopTrackingTouch(SeekBar bar) {}
+            });
+            add(content, band, 40, 0);
+        }
+        String flat = getString(R.string.eq_reset);
+        add(content, action(flat, flat, () -> {
+            SharedPreferences.Editor reset = eqSettings.edit();
+            for (int hz : PlaybackEqualizer.FREQUENCIES) reset.remove(PlaybackEqualizer.gainKey(hz));
+            reset.apply();
+            renderResults();
+        }), 48, 12);
+    }
+
+    private String eqBandText(String frequency, int gain) {
+        return getString(R.string.eq_band_value, frequency, gain);
     }
 
     // 최근 재생과 즐겨찾기는 홈에 표시하고 보관함 분류는 그대로 사용한다.
@@ -640,9 +700,16 @@ public final class MainActivity extends Activity {
             details.setGravity(Gravity.CENTER_VERTICAL);
             details.addView(label(list.name(), 18, Color.WHITE));
             details.addView(label(getString(R.string.song_count, songs.size()), 13, MUTED));
-            details.setContentDescription(getString(R.string.play_named, list.name()));
-            if (!songs.isEmpty()) details.setOnClickListener(view -> playPlaylist(list, songs));
+            boolean expanded = expandedPlaylists.contains(list.id());
+            details.setContentDescription(getString(expanded ? R.string.playlist_collapse : R.string.playlist_expand, list.name()));
+            details.setOnClickListener(view -> {
+                if (!expandedPlaylists.remove(list.id())) expandedPlaylists.add(list.id());
+                renderResults();
+            });
             line.addView(details, new LinearLayout.LayoutParams(0, -1, 1));
+            TextView arrow = label(expanded ? "⌃" : "⌄", 20, MUTED);
+            arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            line.addView(arrow, square(24));
             TextView options = action("⋯", getString(R.string.options_named, list.name()), () -> {});
             options.setOnClickListener(view -> {
                 PopupMenu menu = new PopupMenu(this, view);
@@ -663,6 +730,12 @@ public final class MainActivity extends Activity {
             });
             line.addView(options, square(44));
             add(content, line, 56, 4);
+            if (expanded) {
+                if (songs.isEmpty()) add(content, label(getString(R.string.playlist_empty), 14, MUTED), -2, 4);
+                for (MusicLibrary.Track song : songs) {
+                    addTrack(content, song, () -> playPlaylist(list, songs, song));
+                }
+            }
         }
     }
 
@@ -735,6 +808,10 @@ public final class MainActivity extends Activity {
     }
 
     private void addTrack(LinearLayout content, MusicLibrary.Track track) {
+        addTrack(content, track, () -> play(track));
+    }
+
+    private void addTrack(LinearLayout content, MusicLibrary.Track track, Runnable playTrack) {
         LinearLayout line = row();
         TextView note = label("♪", 20, ACCENT);
         line.addView(note, new LinearLayout.LayoutParams(dp(34), -2));
@@ -742,7 +819,7 @@ public final class MainActivity extends Activity {
         detail.addView(label(track.title(), 16, Color.WHITE));
         detail.addView(label(track.artist().isEmpty() ? track.format() : track.artist(), 13, MUTED));
         line.addView(detail, new LinearLayout.LayoutParams(0, -2, 1));
-        line.setOnClickListener(view -> play(track));
+        line.setOnClickListener(view -> playTrack.run());
         add(content, line, 54, 0);
     }
 
@@ -753,7 +830,7 @@ public final class MainActivity extends Activity {
             bar.setPadding(dp(8), 0, dp(5), 0);
             bar.setBackground(box(DOCK, 10));
             LinearLayout summary = row();
-            summary.addView(new Cover(artwork, discColor(current), null), square(36));
+            summary.addView(new Cover(artwork, discColor(current), null, true), square(36));
             LinearLayout details = column();
             details.setPadding(dp(8), 0, 0, 0);
             details.addView(label(current.title(), 15, Color.WHITE));
@@ -798,7 +875,7 @@ public final class MainActivity extends Activity {
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(new View(this), square(44));
         content.addView(header);
-        content.addView(new Cover(artwork, discColor(current), current.title()), new LinearLayout.LayoutParams(-1, artworkSize));
+        content.addView(new Cover(artwork, discColor(current), current.title(), true), new LinearLayout.LayoutParams(-1, artworkSize));
         LinearLayout trackHeader = row();
         TextView trackTitle = label(current.title(), 23, Color.WHITE);
         trackTitle.setTypeface(null, Typeface.BOLD);
@@ -876,6 +953,14 @@ public final class MainActivity extends Activity {
     // 재생 엔진 상태와 버튼, 재생 시간을 맞춘다. 슬라이더를 끄는 동안은 위치를 덮어쓰지 않는다.
     private void syncPlayback() {
         if (player == null) return;
+        boolean playing = player.isPlaying();
+        if (coverSpinning != playing) {
+            long now = SystemClock.uptimeMillis();
+            if (playing) spinStarted = now;
+            else spinElapsed += now - spinStarted;
+            coverSpinning = playing;
+            if (playerCover != null) playerCover.invalidate();
+        }
         for (TextView button : new TextView[]{miniButton, playbackButton}) {
             if (button == null) continue;
             button.setText(player.isPlaying() ? "Ⅱ" : "▶");
@@ -1028,12 +1113,19 @@ public final class MainActivity extends Activity {
         private Bitmap image;
         private final int color;
         private final String title;
+        private final boolean rotates;
 
         Cover(Bitmap image, int color, String title) {
+            this(image, color, title, false);
+        }
+
+        Cover(Bitmap image, int color, String title, boolean rotates) {
             super(MainActivity.this);
             this.image = image;
             this.color = color;
             this.title = title;
+            this.rotates = rotates;
+            if (rotates) playerCover = this;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             if (title == null) {
                 setBackground(box(color, 9));
@@ -1055,9 +1147,18 @@ public final class MainActivity extends Activity {
 
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight(), side = Math.min(w, h);
+            // 커버 틀은 고정하고 사진 또는 바이닐만 재생 상태에 맞춰 회전한다.
+            boolean animate = rotates && ValueAnimator.areAnimatorsEnabled();
+            long played = spinElapsed + (coverSpinning ? SystemClock.uptimeMillis() - spinStarted : 0);
+            float angle = animate ? (played % 8000) * (360f / 8000) : 0;
+            if (animate && coverSpinning && isShown()) postInvalidateOnAnimation();
             if (image != null) {
                 float scale = Math.max(w / image.getWidth(), h / image.getHeight());
                 canvas.save();
+                canvas.clipRect(0, 0, w, h);
+                paint.setColor(color);
+                canvas.drawRect(0, 0, w, h, paint);
+                canvas.rotate(angle, w / 2, h / 2);
                 canvas.translate((w - image.getWidth() * scale) / 2, (h - image.getHeight() * scale) / 2);
                 canvas.scale(scale, scale);
                 canvas.drawBitmap(image, 0, 0, paint);
@@ -1070,6 +1171,8 @@ public final class MainActivity extends Activity {
                 paint.setShader(null);
             }
             float x = w / 2, y = h * (title == null ? 0.5f : 0.45f);
+            canvas.save();
+            canvas.rotate(angle, x, y);
             paint.setColor(0xff171717);
             canvas.drawCircle(x, y, side * 0.35f, paint);
             paint.setStyle(Paint.Style.STROKE);
@@ -1081,6 +1184,11 @@ public final class MainActivity extends Activity {
             canvas.drawCircle(x, y, side * 0.10f, paint);
             paint.setColor(0xff1b1b1b);
             canvas.drawCircle(x, y, side * 0.015f, paint);
+            if (rotates) {
+                paint.setColor(0xffe9e2d5);
+                canvas.drawCircle(x, y - side * 0.066f, side * 0.012f, paint);
+            }
+            canvas.restore();
             if (title != null) {
                 String upper = title.toUpperCase(Locale.ROOT);
                 paint.setTextSize(side * 0.046f);

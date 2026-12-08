@@ -9,7 +9,6 @@
     <string name="delete_playlist_confirm">Supprimer cette playlist ?</string>
     <string name="edit_playlist">Modifier la playlist</string>
     <string name="eq">EQ</string>
-    <string name="eq_unavailable">L’égaliseur n’est pas disponible dans cette version.</string>
     <string name="favorite_add">Ajouter aux favoris</string>
     <string name="favorite_remove">Retirer des favoris</string>
     <string name="favorites">Favoris</string>
@@ -34,7 +33,6 @@
     <string name="options_named">Options de %1$s</string>
     <string name="pause">Mettre en pause</string>
     <string name="play">Lire</string>
-    <string name="play_named">Lire %1$s</string>
     <string name="playback_connection_error">Impossible de se connecter au service de lecture</string>
     <string name="playback_error">Échec de la lecture : %1$s</string>
     <string name="playback_position">Position de lecture</string>
@@ -62,4 +60,11 @@
     <string name="unknown_album">Album inconnu</string>
     <string name="unknown_artist">Artiste inconnu</string>
     <string name="waveform">Forme d’onde audio</string>
+    <string name="playlist_empty">Cette playlist est vide.</string>
+    <string name="playlist_expand">Développer %1$s</string>
+    <string name="playlist_collapse">Réduire %1$s</string>
+    <string name="eq_enable">Activer l’égaliseur</string>
+    <string name="eq_frequency">%1$d Hz</string>
+    <string name="eq_band_value">%1$s · %2$+d dB</string>
+    <string name="eq_reset">Réinitialiser les bandes</string>
 </resources>
