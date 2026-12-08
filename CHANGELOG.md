@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- iOS·Android 개인정보 처리방침의 문의 이메일을 labs@malgn.com으로 변경했다.
+
 - iOS 개인정보 처리방침을 추가하고 GitHub 메인 README에 iOS·Android 공개 정책 URL을 연결했다.
 
 - Android 앱 메뉴에 개인정보 처리방침을 추가하고 공개 게시용 HTML을 마련했다.
