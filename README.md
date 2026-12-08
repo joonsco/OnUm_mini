@@ -39,3 +39,5 @@ iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이
 
 - 코드와 빌드 변경은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다. 버전 관리 방식은 [AGENTS.md](AGENTS.md)에 있습니다.
 - 프로젝트 코드는 [MIT 라이선스](LICENSE)를 따릅니다. [iPhone 고지](ios/NOTICE-OnUm.txt)와 [Android 오픈소스 고지](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)를 함께 제공합니다.
+
+Android [개인정보 처리방침](docs/privacy/index.html)은 앱의 **Music options → Privacy Policy**에서도 확인할 수 있습니다.

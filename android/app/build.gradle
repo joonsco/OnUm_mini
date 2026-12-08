@@ -5,12 +5,14 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.joonsco.onummini'
+        applicationId 'com.malgn.onum'
         minSdk 26
         targetSdk 36
         versionCode 5
         versionName '0.1.4'
     }
+
+    sourceSets.main.assets.srcDir(rootProject.file("../docs/privacy"))
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

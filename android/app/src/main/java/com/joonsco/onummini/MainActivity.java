@@ -139,6 +139,23 @@ public final class MainActivity extends Activity {
         handler.post(tick);
     }
 
+    // 공개용 정책과 동일한 문서를 네트워크 연결 없이 앱 안에서 표시한다.
+    private void showPrivacyPolicy() {
+        try (java.io.InputStream input = getAssets().open("index.html")) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            String html = new String(bytes.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+            String contents = html.substring(html.indexOf("<main>") + 6, html.indexOf("</main>"));
+            new AlertDialog.Builder(this).setTitle("Privacy Policy")
+                    .setMessage(android.text.Html.fromHtml(contents, android.text.Html.FROM_HTML_MODE_COMPACT))
+                    .setPositiveButton(android.R.string.ok, null).show();
+        } catch (java.io.IOException error) {
+            tell("Could not open the privacy policy.");
+        }
+    }
+
     private void pickAudio() {
         if (library == null || importing) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -440,6 +457,10 @@ public final class MainActivity extends Activity {
                     return true;
                 });
             }
+            options.getMenu().add("Privacy Policy / 개인정보 처리방침").setOnMenuItemClickListener(item -> {
+                showPrivacyPolicy();
+                return true;
+            });
             options.show();
         });
         header.addView(menu, square(44));
