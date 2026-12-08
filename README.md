@@ -2,6 +2,13 @@
 
 iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이어입니다. **현재 버전은 0.1.4**이며 두 플랫폼의 빌드 번호는 **5**입니다.
 
+## 개인정보 처리방침
+
+- [iOS 개인정보 처리방침](https://joonsco.github.io/OnUm_mini/privacy-ios/)
+- [Android 개인정보 처리방침](https://joonsco.github.io/OnUm_mini/privacy/)
+
+Android 앱에서는 **Music options → Privacy Policy**에서도 확인할 수 있습니다.
+
 ## 홈 화면
 
 **Recently Played** 옆 메뉴에서 커버 크기를 선택할 수 있습니다. 아래는 Android 에뮬레이터의 실제 화면입니다.
@@ -39,5 +46,3 @@ iPhone과 Android에서 로컬 음원을 가져와 재생하는 음악 플레이
 
 - 코드와 빌드 변경은 [CHANGELOG.md](CHANGELOG.md)에 기록합니다. 버전 관리 방식은 [AGENTS.md](AGENTS.md)에 있습니다.
 - 프로젝트 코드는 [MIT 라이선스](LICENSE)를 따릅니다. [iPhone 고지](ios/NOTICE-OnUm.txt)와 [Android 오픈소스 고지](android/app/src/main/assets/licenses/THIRD-PARTY-NOTICES.txt)를 함께 제공합니다.
-
-Android [개인정보 처리방침](docs/privacy/index.html)은 앱의 **Music options → Privacy Policy**에서도 확인할 수 있습니다.
