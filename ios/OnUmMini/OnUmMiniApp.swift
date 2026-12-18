@@ -544,7 +544,7 @@ private struct Cover: View {
     var body: some View {
         TimelineView(.animation(paused: !spinning)) { time in
             let elapsed = spinElapsed + (spinStart.map { max(0, time.date.timeIntervalSince($0)) } ?? 0)
-            let angle = Angle.degrees(rotates && !reduceMotion ? elapsed.truncatingRemainder(dividingBy: 8) * 45 : 0)
+            let angle = Angle.degrees(rotates && !reduceMotion ? elapsed.truncatingRemainder(dividingBy: 3) * 120 : 0)
             artwork(angle: angle)
         }
         .onChange(of: spinning, initial: true) { _, active in updateSpin(active) }
@@ -565,6 +565,7 @@ private struct Cover: View {
                 Color.clear.overlay {
                     Image(uiImage: image).resizable().scaledToFill()
                 }.clipped().rotationEffect(angle)
+                if rotates { rimMarkers(radiusRatio: 0.42).rotationEffect(angle) }
             } else {
                 GeometryReader { geometry in
                     let size = geometry.size.width
@@ -579,10 +580,7 @@ private struct Cover: View {
                             if title != nil { Circle().fill(.white.opacity(0.28)) }
                         }.frame(width: size * 0.22)
                         Circle().fill(.black).frame(width: size * 0.033)
-                        if rotates {
-                            Circle().fill(Color(white: 0.9)).frame(width: size * 0.024)
-                                .offset(y: -size * 0.07)
-                        }
+                        if rotates { rimMarkers(radiusRatio: 0.32) }
                     }.rotationEffect(angle).frame(maxWidth: .infinity, maxHeight: .infinity)
                         .offset(y: title == nil ? 0 : -size * 0.05)
                     if let title {
@@ -596,4 +594,27 @@ private struct Cover: View {
             }
         }
     }
+    // 바이닐과 앨범 이미지의 가장자리에 같은 비대칭 마커를 표시한다.
+    private func rimMarkers(radiusRatio: CGFloat) -> some View {
+        Canvas { context, size in
+            let side = min(size.width, size.height)
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let width = side * 0.052
+            let segments: [(start: Double, end: Double, color: Color)] = [
+                (-80, -10, Color(red: 1, green: 0.67, blue: 0.38)),
+                (126, 141, Color(red: 1, green: 0.93, blue: 0.77))
+            ]
+            for segment in segments {
+                var arc = Path()
+                arc.addArc(center: center, radius: side * radiusRatio, startAngle: .degrees(segment.start),
+                           endAngle: .degrees(segment.end), clockwise: false)
+                context.stroke(arc, with: .color(Color(white: 0.09)),
+                               style: StrokeStyle(lineWidth: width * 1.5, lineCap: .round))
+                context.stroke(arc, with: .color(segment.color),
+                               style: StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
 }

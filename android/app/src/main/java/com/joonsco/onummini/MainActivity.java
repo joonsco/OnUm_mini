@@ -1213,7 +1213,7 @@ public final class MainActivity extends Activity {
             // 커버 틀은 고정하고 사진 또는 바이닐만 재생 상태에 맞춰 회전한다.
             boolean animate = rotates && ValueAnimator.areAnimatorsEnabled();
             long played = spinElapsed + (coverSpinning ? SystemClock.uptimeMillis() - spinStarted : 0);
-            float angle = animate ? (played % 8000) * (360f / 8000) : 0;
+            float angle = animate ? (played % 3000) * (360f / 3000) : 0;
             if (animate && coverSpinning && isShown()) postInvalidateOnAnimation();
             if (image != null) {
                 float scale = Math.max(w / image.getWidth(), h / image.getHeight());
@@ -1226,6 +1226,7 @@ public final class MainActivity extends Activity {
                 canvas.scale(scale, scale);
                 canvas.drawBitmap(image, 0, 0, paint);
                 canvas.restore();
+                if (rotates) drawRimMarkers(canvas, w / 2, h / 2, side * 0.42f, side, angle);
                 return;
             }
             if (title != null) {
@@ -1247,11 +1248,8 @@ public final class MainActivity extends Activity {
             canvas.drawCircle(x, y, side * 0.10f, paint);
             paint.setColor(0xff1b1b1b);
             canvas.drawCircle(x, y, side * 0.015f, paint);
-            if (rotates) {
-                paint.setColor(0xffe9e2d5);
-                canvas.drawCircle(x, y - side * 0.066f, side * 0.012f, paint);
-            }
             canvas.restore();
+            if (rotates) drawRimMarkers(canvas, x, y, side * 0.32f, side, angle);
             if (title != null) {
                 String upper = title.toUpperCase(Locale.ROOT);
                 paint.setTextSize(side * 0.046f);
@@ -1262,5 +1260,23 @@ public final class MainActivity extends Activity {
                 canvas.drawText(upper, x, h * 0.90f, paint);
             }
         }
+        // 비대칭 호 두 개를 바깥쪽에 그려 작은 커버에서도 회전 방향이 보이게 한다.
+        private void drawRimMarkers(Canvas canvas, float x, float y, float radius, float side, float angle) {
+            float width = side * 0.052f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(width * 1.5f);
+            paint.setColor(0xff171717);
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, angle - 80, 70, false, paint);
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, angle + 126, 15, false, paint);
+            paint.setStrokeWidth(width);
+            paint.setColor(0xffffaa61);
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, angle - 80, 70, false, paint);
+            paint.setColor(0xffffedc5);
+            canvas.drawArc(x - radius, y - radius, x + radius, y + radius, angle + 126, 15, false, paint);
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
     }
 }
